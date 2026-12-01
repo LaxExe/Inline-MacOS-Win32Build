@@ -222,6 +222,33 @@ void LaptopMockupWidget::paintEvent(QPaintEvent*) {
 }
 
 // ============================================================================
+// Vector Inline Brand Mark (Matches Website Navbar & v1.10 App Icon)
+// ============================================================================
+static QPixmap renderBrandMarkPixmap() {
+    QPixmap px(44, 44);
+    px.fill(Qt::transparent);
+    px.setDevicePixelRatio(2.0);
+
+    QPainter p(&px);
+    p.setRenderHint(QPainter::Antialiasing);
+
+    QRectF box(0.5, 0.5, 21.0, 21.0);
+    p.setBrush(QColor(20, 21, 27));
+    p.setPen(QPen(QColor(66, 68, 78), 0.9));
+    p.drawRoundedRect(box, 5.2, 5.2);
+
+    // White pill bar + baseline green dot (exact demo video proportions)
+    p.setPen(Qt::NoPen);
+    p.setBrush(QColor(255, 255, 255));
+    p.drawRoundedRect(QRectF(7.0, 4.8, 2.2, 12.4), 1.0, 1.0);
+
+    p.setBrush(QColor(34, 197, 94));
+    p.drawRoundedRect(QRectF(11.4, 12.6, 3.8, 3.8), 1.1, 1.1);
+
+    return px;
+}
+
+// ============================================================================
 // Vector Theme Mode Icon (Sun in light mode, Moon in dark mode)
 // ============================================================================
 static QIcon renderThemeIcon(bool isDark) {
@@ -290,7 +317,7 @@ QString PermissionDialog::currentShortcutString() const {
 
 PermissionDialog::PermissionDialog(QWidget* parent, int initialSlide) : QDialog(parent) {
     setWindowTitle(tr("Inline"));
-    setFixedSize(700, 548);
+    setFixedSize(720, 600);
     setWindowFlags((windowFlags() & ~Qt::WindowContextHelpButtonHint) | Qt::FramelessWindowHint);
     setAttribute(Qt::WA_TranslucentBackground);
 
@@ -331,76 +358,104 @@ void PermissionDialog::setupUi() {
     outerLayout->addWidget(mainContainer);
 
     auto* mainLayout = new QVBoxLayout(mainContainer);
-    mainLayout->setContentsMargins(28, 18, 28, 18);
-    mainLayout->setSpacing(10);
+    mainLayout->setContentsMargins(0, 0, 0, 0);
+    mainLayout->setSpacing(0);
 
-    // 1. Top Window Bar: Theme Toggle on Left, Centered Progress Dashes, Privacy Text on Right
-    auto* topBar = new QHBoxLayout();
-    topBar->setContentsMargins(0, 0, 0, 2);
+    // 1. Website-Style Editorial Header Bar (Brand Mark + Inline on Left, Progress Center, On-Device + Theme Toggle Right)
+    auto* headerFrame = new QFrame(mainContainer);
+    headerFrame->setObjectName("siteHeaderBar");
+    auto* topBar = new QHBoxLayout(headerFrame);
+    topBar->setContentsMargins(24, 14, 24, 14);
+    topBar->setSpacing(10);
 
-    themeToggleBtn_ = new QPushButton(this);
-    themeToggleBtn_->setObjectName("themeToggleBtn");
-    connect(themeToggleBtn_, &QPushButton::clicked, this, &PermissionDialog::toggleTheme);
-    topBar->addWidget(themeToggleBtn_);
+    brandIconLabel_ = new QLabel(headerFrame);
+    brandIconLabel_->setPixmap(renderBrandMarkPixmap());
+    brandIconLabel_->setFixedSize(22, 22);
+    topBar->addWidget(brandIconLabel_);
+
+    auto* brandText = new QLabel(tr("Inline"), headerFrame);
+    brandText->setObjectName("brandWordmark");
+    topBar->addWidget(brandText);
 
     topBar->addStretch(1);
 
-    progressWidget_ = new StepProgressWidget(this);
+    progressWidget_ = new StepProgressWidget(headerFrame);
     progressWidget_->setDarkMode(isDarkMode_);
     topBar->addWidget(progressWidget_);
 
     topBar->addStretch(1);
 
-    privacyLabel_ = new QLabel(tr("100% On-Device"), this);
+    privacyLabel_ = new QLabel(tr("100% On-Device"), headerFrame);
     privacyLabel_->setObjectName("headerPrivacyText");
     topBar->addWidget(privacyLabel_);
 
-    mainLayout->addLayout(topBar);
+    themeToggleBtn_ = new QPushButton(headerFrame);
+    themeToggleBtn_->setObjectName("themeToggleBtn");
+    themeToggleBtn_->setFixedHeight(26);
+    themeToggleBtn_->setCursor(Qt::PointingHandCursor);
+    connect(themeToggleBtn_, &QPushButton::clicked, this, &PermissionDialog::toggleTheme);
+    topBar->addWidget(themeToggleBtn_);
 
-    // 2. Header Title & Subtitle (Clean single-line labels with ample height)
+    mainLayout->addWidget(headerFrame);
+
+    // 2. Body Content Container
+    auto* contentContainer = new QWidget(mainContainer);
+    auto* contentLayout = new QVBoxLayout(contentContainer);
+    contentLayout->setContentsMargins(32, 20, 32, 14);
+    contentLayout->setSpacing(12);
+
+    // Header Title & Subtitle (Editorial tight-tracking style)
     auto* headerBox = new QVBoxLayout();
-    headerBox->setContentsMargins(0, 4, 0, 6);
+    headerBox->setContentsMargins(0, 0, 0, 2);
     headerBox->setSpacing(4);
     headerBox->setAlignment(Qt::AlignCenter);
 
-    titleLabel_ = new QLabel(this);
+    titleLabel_ = new QLabel(contentContainer);
     titleLabel_->setObjectName("dialogTitle");
     titleLabel_->setAlignment(Qt::AlignCenter);
-    titleLabel_->setFixedHeight(30);
+    titleLabel_->setMinimumHeight(34);
     headerBox->addWidget(titleLabel_);
 
-    descriptionLabel_ = new QLabel(this);
+    descriptionLabel_ = new QLabel(contentContainer);
     descriptionLabel_->setObjectName("dialogSubtitle");
     descriptionLabel_->setAlignment(Qt::AlignCenter);
-    descriptionLabel_->setFixedHeight(20);
+    descriptionLabel_->setMinimumHeight(20);
     headerBox->addWidget(descriptionLabel_);
 
-    mainLayout->addLayout(headerBox);
+    contentLayout->addLayout(headerBox);
 
-    // 3. Stacked Slides (3 Steps: How It Works, Teaching Words, Permissions)
-    slideStack_ = new QStackedWidget(this);
+    // 3. Stacked Slides (3 Steps: Live Engine, Teaching Words, Permissions)
+    slideStack_ = new QStackedWidget(contentContainer);
     slideStack_->addWidget(createAutocorrectSlide());  // 0: Fix typos as you type
     slideStack_->addWidget(createShortcutsSlide());    // 1: Teach Inline your words
-    slideStack_->addWidget(createPermissionsSlide());  // 2: System Permissions
-    mainLayout->addWidget(slideStack_, 1);
+    slideStack_->addWidget(createPermissionsSlide());  // 2: System Permissions & Beta Opt-In
+    contentLayout->addWidget(slideStack_, 1);
 
-    // 4. Footer Action Bar
-    auto* footerLayout = new QHBoxLayout();
-    footerLayout->setContentsMargins(0, 6, 0, 0);
+    mainLayout->addWidget(contentContainer, 1);
 
-    backButton_ = new QPushButton(tr("Back"), this);
+    // 4. Website-Style Footer Bar with Hairline Divider
+    auto* footerFrame = new QFrame(mainContainer);
+    footerFrame->setObjectName("siteFooterBar");
+    auto* footerLayout = new QHBoxLayout(footerFrame);
+    footerLayout->setContentsMargins(28, 12, 28, 14);
+
+    backButton_ = new QPushButton(tr("Back"), footerFrame);
     backButton_->setObjectName("secondaryTextBtn");
+    backButton_->setFixedHeight(36);
+    backButton_->setCursor(Qt::PointingHandCursor);
     connect(backButton_, &QPushButton::clicked, this, &PermissionDialog::onPrevSlideClicked);
     footerLayout->addWidget(backButton_);
 
     footerLayout->addStretch();
 
-    nextButton_ = new QPushButton(tr("Continue"), this);
+    nextButton_ = new QPushButton(tr("Continue"), footerFrame);
     nextButton_->setObjectName("primaryAccentBtn");
+    nextButton_->setFixedHeight(36);
+    nextButton_->setCursor(Qt::PointingHandCursor);
     connect(nextButton_, &QPushButton::clicked, this, &PermissionDialog::onNextSlideClicked);
     footerLayout->addWidget(nextButton_);
 
-    mainLayout->addLayout(footerLayout);
+    mainLayout->addWidget(footerFrame);
 }
 
 // ============================================================================
@@ -418,16 +473,16 @@ QWidget* PermissionDialog::createAutocorrectSlide() {
     cardLayout->setContentsMargins(18, 16, 18, 16);
     cardLayout->setSpacing(14);
 
-    // Row 1: Visual Typo Transformations (3 clear everyday examples)
+    // Row 1: Visual Typo Transformations (4 clear everyday examples matching website style)
     auto* examplesLayout = new QHBoxLayout();
-    examplesLayout->setSpacing(10);
+    examplesLayout->setSpacing(8);
 
     auto makeExampleCard = [card](const QString& typo, const QString& fix) {
         auto* box = new QFrame(card);
         box->setObjectName("typoExampleBox");
         auto* l = new QHBoxLayout(box);
-        l->setContentsMargins(12, 8, 12, 8);
-        l->setSpacing(8);
+        l->setContentsMargins(10, 7, 10, 7);
+        l->setSpacing(6);
 
         auto* typoLbl = new QLabel(typo, box);
         typoLbl->setObjectName("typoBeforeLabel");
@@ -446,7 +501,8 @@ QWidget* PermissionDialog::createAutocorrectSlide() {
 
     examplesLayout->addWidget(makeExampleCard("teh", "the"));
     examplesLayout->addWidget(makeExampleCard("dont", "don't"));
-    examplesLayout->addWidget(makeExampleCard("becuase", "because"));
+    examplesLayout->addWidget(makeExampleCard("whenI", "when I"));
+    examplesLayout->addWidget(makeExampleCard("THis", "This"));
     cardLayout->addLayout(examplesLayout);
 
     // Row 2: Single-Key Undo Bar
@@ -465,28 +521,55 @@ QWidget* PermissionDialog::createAutocorrectSlide() {
     undoLayout->addWidget(undoText, 1);
     cardLayout->addWidget(undoBar);
 
-    // Row 3: Interactive Live Typing Sandbox
+    // Row 3: Website-Style Live Stage Editor Shell
     auto* tryItContainer = new QFrame(card);
     tryItContainer->setObjectName("tryItBox");
     auto* tryLayout = new QVBoxLayout(tryItContainer);
-    tryLayout->setContentsMargins(14, 12, 14, 12);
-    tryLayout->setSpacing(8);
+    tryLayout->setContentsMargins(0, 0, 0, 0);
+    tryLayout->setSpacing(0);
 
-    auto* tryTitle = new QLabel(tr("Try typing a typo below (type 'teh ' or 'dont ' and hit space):"), tryItContainer);
-    tryTitle->setObjectName("tryTitleLabel");
-    tryLayout->addWidget(tryTitle);
+    // Mini window rail (matches website .video-top-rail / .stage-editor-shell)
+    auto* railFrame = new QFrame(tryItContainer);
+    railFrame->setObjectName("stageTopRail");
+    auto* railLayout = new QHBoxLayout(railFrame);
+    railLayout->setContentsMargins(12, 7, 12, 7);
+    railLayout->setSpacing(6);
 
-    demoInput_ = new QLineEdit(tryItContainer);
+    for (int d = 0; d < 3; ++d) {
+        auto* dot = new QFrame(railFrame);
+        dot->setObjectName("windowRailDot");
+        dot->setFixedSize(8, 8);
+        railLayout->addWidget(dot);
+    }
+    auto* railTitle = new QLabel(tr("Live Engine Sandbox"), railFrame);
+    railTitle->setObjectName("railMonoLabel");
+    railLayout->addSpacing(4);
+    railLayout->addWidget(railTitle);
+    railLayout->addStretch();
+    auto* railLatency = new QLabel(tr("< 2 us · On-Device"), railFrame);
+    railLatency->setObjectName("railMonoLabel");
+    railLayout->addWidget(railLatency);
+    tryLayout->addWidget(railFrame);
+
+    auto* innerTry = new QWidget(tryItContainer);
+    auto* innerTryLayout = new QVBoxLayout(innerTry);
+    innerTryLayout->setContentsMargins(14, 10, 14, 10);
+    innerTryLayout->setSpacing(6);
+
+    demoInput_ = new QLineEdit(innerTry);
     demoInput_->setObjectName("demoInputField");
-    demoInput_->setPlaceholderText(tr("Type here to test autocorrect..."));
+    demoInput_->setMinimumHeight(34);
+    demoInput_->setPlaceholderText(tr("Try typing 'teh ', 'dont ', 'whenI ', 'THis ', or 'hellooo '..."));
     demoInput_->installEventFilter(this);
-    tryLayout->addWidget(demoInput_);
+    innerTryLayout->addWidget(demoInput_);
 
-    demoFeedbackLabel_ = new QLabel(tr("Press space after a typo to see it autocorrect instantly."), tryItContainer);
+    demoFeedbackLabel_ = new QLabel(tr("Press space after a typo to see it correct instantly."), innerTry);
     demoFeedbackLabel_->setObjectName("demoFeedbackLabel");
-    tryLayout->addWidget(demoFeedbackLabel_);
+    innerTryLayout->addWidget(demoFeedbackLabel_);
 
-    // Connect real-time autocorrect for the demo field
+    tryLayout->addWidget(innerTry);
+
+    // Connect real-time autocorrect for the demo field (matches our 8-layer Tier-1 rules)
     connect(demoInput_, &QLineEdit::textEdited, this, [this](const QString& text) {
         struct DemoRule {
             QString typo;
@@ -495,10 +578,19 @@ QWidget* PermissionDialog::createAutocorrectSlide() {
         static const DemoRule rules[] = {
             {"teh ", "the "},
             {"dont ", "don't "},
+            {"cant ", "can't "},
+            {"wont ", "won't "},
             {"becuase ", "because "},
             {"whenI ", "when I "},
+            {"idont ", "I don't "},
+            {"ithink ", "I think "},
+            {"THis ", "This "},
+            {"HEllo ", "Hello "},
+            {"hellooo ", "hello "},
+            {"realllly ", "really "},
             {"woudl ", "would "},
-            {"recieve ", "receive "}
+            {"recieve ", "receive "},
+            {"i'm ", "I'm "}
         };
 
         for (const auto& r : rules) {
@@ -508,9 +600,9 @@ QWidget* PermissionDialog::createAutocorrectSlide() {
                 lastDemoCorrected_ = corrected;
 
                 demoInput_->setText(corrected);
-                demoFeedbackLabel_->setText(tr("Corrected \"%1\" → \"%2\" (Press Backspace to undo)")
+                demoFeedbackLabel_->setText(tr("Corrected \"%1\" → \"%2\"  (Press Backspace to undo)")
                                             .arg(r.typo.trimmed(), r.fix.trimmed()));
-                demoFeedbackLabel_->setStyleSheet("color: #16A34A; font-weight: 600; font-size: 11px;");
+                demoFeedbackLabel_->setStyleSheet("color: #22C55E; font-weight: 600; font-size: 11px;");
                 return;
             }
         }
@@ -596,6 +688,7 @@ QWidget* PermissionDialog::createShortcutsSlide() {
 
     addWordInput_ = new QLineEdit(banner);
     addWordInput_->setObjectName("addWordInputField");
+    addWordInput_->setMinimumHeight(32);
     addWordInput_->setPlaceholderText(tr("Add custom name or word (e.g. Sarah, Maya)..."));
     r2->addWidget(addWordInput_, 1);
 
@@ -641,66 +734,88 @@ QWidget* PermissionDialog::createShortcutsSlide() {
 QWidget* PermissionDialog::createPermissionsSlide() {
     auto* slide = new QWidget(this);
     auto* layout = new QVBoxLayout(slide);
-    layout->setContentsMargins(0, 6, 0, 0);
-    layout->setSpacing(12);
+    layout->setContentsMargins(0, 4, 0, 0);
+    layout->setSpacing(10);
 
     auto* permCard = new QFrame(slide);
     permCard->setObjectName("permCard");
+    permCard->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     auto* pLayout = new QVBoxLayout(permCard);
-    pLayout->setContentsMargins(18, 16, 18, 16);
+    pLayout->setContentsMargins(18, 14, 18, 14);
     pLayout->setSpacing(12);
 
     // Row 1: Input Monitoring
     auto* r1 = new QHBoxLayout();
-    r1->setSpacing(12);
+    r1->setSpacing(10);
+    r1->setAlignment(Qt::AlignVCenter);
 
     auto* imText = new QVBoxLayout();
-    imText->setSpacing(2);
+    imText->setContentsMargins(0, 0, 0, 0);
+    imText->setSpacing(3);
     auto* imTitle = new QLabel(tr("Input Monitoring"), permCard);
     imTitle->setObjectName("permRowTitle");
+    imTitle->setMinimumHeight(18);
     auto* imSub = new QLabel(tr("Required to detect typos when you press space in any app."), permCard);
     imSub->setObjectName("permRowSubtitle");
+    imSub->setMinimumHeight(16);
     imText->addWidget(imTitle);
     imText->addWidget(imSub);
     r1->addLayout(imText, 1);
 
     imStatusLabel_ = new QLabel(tr("Checking..."), permCard);
     imStatusLabel_->setObjectName("permStatusLabel");
-    r1->addWidget(imStatusLabel_);
+    imStatusLabel_->setFixedHeight(24);
+    imStatusLabel_->setAlignment(Qt::AlignCenter);
+    imStatusLabel_->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    r1->addWidget(imStatusLabel_, 0, Qt::AlignVCenter);
 
     imActionButton_ = new QPushButton(tr("Grant Access"), permCard);
     imActionButton_->setObjectName("permActionBtn");
+    imActionButton_->setFixedHeight(28);
+    imActionButton_->setCursor(Qt::PointingHandCursor);
+    imActionButton_->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
     connect(imActionButton_, &QPushButton::clicked, this, &PermissionDialog::onOpenInputMonitoringClicked);
-    r1->addWidget(imActionButton_);
+    r1->addWidget(imActionButton_, 0, Qt::AlignVCenter);
     pLayout->addLayout(r1);
 
     auto* div = new QFrame(permCard);
     div->setObjectName("permDivider");
     div->setFrameShape(QFrame::HLine);
+    div->setFixedHeight(1);
     pLayout->addWidget(div);
 
     // Row 2: Accessibility
     auto* r2 = new QHBoxLayout();
-    r2->setSpacing(12);
+    r2->setSpacing(10);
+    r2->setAlignment(Qt::AlignVCenter);
 
     auto* axText = new QVBoxLayout();
-    axText->setSpacing(2);
+    axText->setContentsMargins(0, 0, 0, 0);
+    axText->setSpacing(3);
     auto* axTitle = new QLabel(tr("Accessibility"), permCard);
     axTitle->setObjectName("permRowTitle");
+    axTitle->setMinimumHeight(18);
     auto* axSub = new QLabel(tr("Required to insert corrected words and capture selected text."), permCard);
     axSub->setObjectName("permRowSubtitle");
+    axSub->setMinimumHeight(16);
     axText->addWidget(axTitle);
     axText->addWidget(axSub);
     r2->addLayout(axText, 1);
 
     axStatusLabel_ = new QLabel(tr("Checking..."), permCard);
     axStatusLabel_->setObjectName("permStatusLabel");
-    r2->addWidget(axStatusLabel_);
+    axStatusLabel_->setFixedHeight(24);
+    axStatusLabel_->setAlignment(Qt::AlignCenter);
+    axStatusLabel_->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    r2->addWidget(axStatusLabel_, 0, Qt::AlignVCenter);
 
     axActionButton_ = new QPushButton(tr("Grant Access"), permCard);
     axActionButton_->setObjectName("permActionBtn");
+    axActionButton_->setFixedHeight(28);
+    axActionButton_->setCursor(Qt::PointingHandCursor);
+    axActionButton_->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
     connect(axActionButton_, &QPushButton::clicked, this, &PermissionDialog::onOpenAccessibilityClicked);
-    r2->addWidget(axActionButton_);
+    r2->addWidget(axActionButton_, 0, Qt::AlignVCenter);
     pLayout->addLayout(r2);
 
     layout->addWidget(permCard);
@@ -708,6 +823,7 @@ QWidget* PermissionDialog::createPermissionsSlide() {
     // Ghost Text (Beta / In Development) Interactive Opt-In Card
     auto* ghostCard = new QFrame(slide);
     ghostCard->setObjectName("ghostInfoCard");
+    ghostCard->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     auto* ghLayout = new QVBoxLayout(ghostCard);
     ghLayout->setContentsMargins(16, 12, 16, 12);
     ghLayout->setSpacing(6);
@@ -721,6 +837,8 @@ QWidget* PermissionDialog::createPermissionsSlide() {
 
     ghostOptInBadge_ = new QLabel(tr("IN DEVELOPMENT"), ghostCard);
     ghostOptInBadge_->setObjectName("betaBadge");
+    ghostOptInBadge_->setFixedHeight(22);
+    ghostOptInBadge_->setAlignment(Qt::AlignCenter);
     ghHeaderLayout->addWidget(ghostOptInBadge_);
     ghHeaderLayout->addStretch();
 
@@ -732,6 +850,7 @@ QWidget* PermissionDialog::createPermissionsSlide() {
 
     ghostOptInBtn_ = new QPushButton(ghostCard);
     ghostOptInBtn_->setObjectName("ghostOptInBtn");
+    ghostOptInBtn_->setFixedHeight(28);
     ghostOptInBtn_->setCheckable(true);
     ghostOptInBtn_->setChecked(ghostCurrentlyOn);
     ghostOptInBtn_->setCursor(Qt::PointingHandCursor);
@@ -740,9 +859,8 @@ QWidget* PermissionDialog::createPermissionsSlide() {
     ghLayout->addLayout(ghHeaderLayout);
 
     auto* ghSub = new QLabel(
-        tr("Context-aware AI completions that read what you have written to predict what comes next. "
-           "Warning: this feature is still in active development, may behave inconsistently in some apps, "
-           "and is off by default. You can toggle it anytime in Settings or the menu bar."),
+        tr("Context-aware AI completions that predict what comes next. "
+           "Still in active development and off by default — toggle anytime in Settings or the menu bar."),
         ghostCard
     );
     ghSub->setObjectName("ghostCardSubtitle");
@@ -763,6 +881,7 @@ QWidget* PermissionDialog::createPermissionsSlide() {
     // Privacy & Ready Information Card
     auto* privCard = new QFrame(slide);
     privCard->setObjectName("privacyInfoCard");
+    privCard->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     auto* prLayout = new QVBoxLayout(privCard);
     prLayout->setContentsMargins(16, 10, 16, 10);
     prLayout->setSpacing(4);
@@ -771,7 +890,7 @@ QWidget* PermissionDialog::createPermissionsSlide() {
     privTitle->setObjectName("privCardTitle");
     prLayout->addWidget(privTitle);
 
-    auto* privSub = new QLabel(tr("Inline runs entirely on your Mac. No network requests, zero telemetry, and your typing is never stored or sent anywhere."), privCard);
+    auto* privSub = new QLabel(tr("Inline runs entirely on your Mac. Zero network requests, zero telemetry, and your typing never leaves your device."), privCard);
     privSub->setObjectName("privCardSubtitle");
     privSub->setWordWrap(true);
     prLayout->addWidget(privSub);
@@ -781,6 +900,7 @@ QWidget* PermissionDialog::createPermissionsSlide() {
     permNoteLabel_ = new QLabel(this);
     permNoteLabel_->setObjectName("permNoteLabel");
     permNoteLabel_->setAlignment(Qt::AlignCenter);
+    permNoteLabel_->setMinimumHeight(20);
     layout->addWidget(permNoteLabel_);
 
     layout->addStretch();
@@ -929,6 +1049,7 @@ void PermissionDialog::onPrevSlideClicked() {
 void PermissionDialog::toggleTheme() {
     isDarkMode_ = !isDarkMode_;
     applyTheme();
+    checkPermissions();
 
     if (progressWidget_) progressWidget_->setDarkMode(isDarkMode_);
     if (laptopMockup_) laptopMockup_->setDarkMode(isDarkMode_);
@@ -943,165 +1064,203 @@ void PermissionDialog::toggleTheme() {
 // ============================================================================
 
 void PermissionDialog::applyTheme() {
-    QString mainBg       = isDarkMode_ ? "#18181B" : "#F8F6F4"; // modern zinc-900 slate gray dark / warm light paper
-    QString cardBg       = isDarkMode_ ? "#202024" : "#FFFFFF"; // elevated grayish card
-    QString cardBorder   = isDarkMode_ ? "#2E2E34" : "#E5E0DB";
-    QString titleColor   = isDarkMode_ ? "#FFFFFF" : "#1C1917";
-    QString subtitleColor= isDarkMode_ ? "#A1A1AA" : "#78716C"; // zinc-400
-    QString keycapBg     = isDarkMode_ ? "#27272A" : "#EFEBE6";
-    QString keycapBorder = isDarkMode_ ? "#3F3F46" : "#D8D2CB";
-    QString boxBg        = isDarkMode_ ? "#18181B" : "#F4F1ED";
-    QString accentColor  = "#22C55E"; // #22C55E Inline signature green
+    // Exact design tokens from docs/index.html (:root light / [data-theme="dark"] dark)
+    QString bgPage       = isDarkMode_ ? "#0B0B0B" : "#FCFCFC"; // --bg-page
+    QString surface      = isDarkMode_ ? "#161618" : "#FFFFFF"; // --surface
+    QString surfaceElev  = isDarkMode_ ? "#1D1D20" : "#F6F7F8"; // --surface-elevated
+    QString line         = isDarkMode_ ? "#28282C" : "#E4E6E9"; // --line
+    QString lineStrong   = isDarkMode_ ? "#3E3E44" : "#CFD2D7"; // --line-strong
+    QString ink          = isDarkMode_ ? "#F2F2F3" : "#111112"; // --ink
+    QString inkSecondary = isDarkMode_ ? "#A8ABB0" : "#5C5F64"; // --ink-secondary
+    QString surfacePill  = isDarkMode_ ? "#202024" : "#EEEFF0"; // --surface-pill
+    QString ctaBg        = isDarkMode_ ? "#F0F0F2" : "#111112"; // --cta-bg
+    QString ctaInk       = isDarkMode_ ? "#111112" : "#FCFCFC"; // --cta-ink
+    QString ctaHover     = isDarkMode_ ? "#FFFFFF" : "#262629";
+    QString accentGreen  = "#22C55E";                           // --accent-green
 
     themeToggleBtn_->setIcon(renderThemeIcon(isDarkMode_));
     themeToggleBtn_->setIconSize(QSize(13, 13));
     themeToggleBtn_->setText(isDarkMode_ ? tr("Dark") : tr("Light"));
 
-    setStyleSheet(QString(
+    QString css = QString(
         "QDialog {"
         "  background: transparent;"
         "}"
         "#dialogWindow {"
-        "  background-color: %1;"
-        "  border: 1px solid %3;"
+        "  background-color: __BG_PAGE__;"
+        "  border: 1px solid __LINE__;"
         "  border-radius: 16px;"
-        "  color: %2;"
-        "  font-family: 'Inter', -apple-system, sans-serif;"
+        "  color: __INK__;"
+        "  font-family: 'Geist', -apple-system, 'SF Pro Display', 'SF Pro Text', sans-serif;"
+        "}"
+        "#siteHeaderBar {"
+        "  background-color: __BG_PAGE__;"
+        "  border-top-left-radius: 16px;"
+        "  border-top-right-radius: 16px;"
+        "  border-bottom: 1px solid __LINE__;"
+        "}"
+        "#siteFooterBar {"
+        "  background-color: __BG_PAGE__;"
+        "  border-bottom-left-radius: 16px;"
+        "  border-bottom-right-radius: 16px;"
+        "  border-top: 1px solid __LINE__;"
+        "}"
+        "#brandWordmark {"
+        "  font-size: 15px;"
+        "  font-weight: 700;"
+        "  color: __INK__;"
         "}"
         "#dialogTitle {"
-        "  font-size: 24px;"
+        "  font-size: 25px;"
         "  font-weight: 700;"
-        "  color: %2;"
+        "  letter-spacing: -0.5px;"
+        "  color: __INK__;"
         "}"
         "#dialogSubtitle {"
-        "  font-size: 13px;"
-        "  color: %4;"
+        "  font-size: 13.5px;"
+        "  color: __INK_SEC__;"
         "  font-weight: 400;"
         "}"
         "#headerPrivacyText {"
         "  background: transparent;"
         "  border: none;"
+        "  font-family: 'Geist Mono', 'SFMono-Regular', Menlo, monospace;"
         "  font-size: 11px;"
         "  font-weight: 500;"
-        "  color: %4;"
-        "  padding: 4px 2px;"
+        "  color: __INK_SEC__;"
+        "  padding: 4px 4px;"
         "}"
         "#themeToggleBtn {"
-        "  background-color: %5;"
-        "  border: 1px solid %3;"
-        "  border-radius: 12px;"
-        "  padding: 4px 10px;"
+        "  background-color: __PILL__;"
+        "  border: 1px solid __LINE__;"
+        "  border-radius: 13px;"
+        "  padding: 2px 11px;"
         "  font-size: 11px;"
         "  font-weight: 500;"
-        "  color: %4;"
+        "  color: __INK_SEC__;"
         "}"
         "#themeToggleBtn:hover {"
-        "  color: %2;"
+        "  color: __INK__;"
+        "  border-color: __LINE_STRONG__;"
         "}"
         "#mainCard, #permCard, #shortcutBanner {"
-        "  background-color: %5;"
-        "  border: 1px solid %3;"
+        "  background-color: __SURFACE__;"
+        "  border: 1px solid __LINE__;"
         "  border-radius: 14px;"
         "}"
         "#typoExampleBox {"
-        "  background-color: %6;"
-        "  border: 1px solid %3;"
+        "  background-color: __ELEV__;"
+        "  border: 1px solid __LINE__;"
         "  border-radius: 8px;"
         "}"
         "#typoBeforeLabel {"
-        "  font-size: 13px;"
+        "  font-family: 'Geist Mono', 'SFMono-Regular', Menlo, monospace;"
+        "  font-size: 12px;"
         "  font-weight: 500;"
-        "  color: %4;"
+        "  color: __INK_SEC__;"
         "}"
         "#typoArrowLabel {"
-        "  font-size: 13px;"
+        "  font-size: 12px;"
         "  font-weight: 600;"
-        "  color: %4;"
+        "  color: __INK_SEC__;"
         "}"
         "#typoAfterLabel {"
-        "  font-size: 13px;"
+        "  font-family: 'Geist Mono', 'SFMono-Regular', Menlo, monospace;"
+        "  font-size: 12px;"
         "  font-weight: 700;"
-        "  color: #16A34A;"
+        "  color: __GREEN__;"
         "}"
         "#undoBannerBox {"
-        "  background-color: %6;"
-        "  border: 1px solid %3;"
-        "  border-radius: 8px;"
+        "  background-color: __ELEV__;"
+        "  border: 1px solid __LINE__;"
+        "  border-radius: 10px;"
         "}"
         "#undoTextLabel {"
         "  font-size: 12px;"
         "  font-weight: 500;"
-        "  color: %4;"
+        "  color: __INK_SEC__;"
         "}"
         "#tryItBox {"
-        "  background-color: %6;"
-        "  border: 1px solid %3;"
-        "  border-radius: 10px;"
+        "  background-color: __SURFACE__;"
+        "  border: 1px solid __LINE__;"
+        "  border-radius: 12px;"
         "}"
-        "#tryTitleLabel {"
-        "  font-size: 12px;"
-        "  font-weight: 600;"
-        "  color: %2;"
+        "#stageTopRail {"
+        "  background-color: __ELEV__;"
+        "  border-top-left-radius: 11px;"
+        "  border-top-right-radius: 11px;"
+        "  border-bottom: 1px solid __LINE__;"
+        "}"
+        "#windowRailDot {"
+        "  background-color: __LINE_STRONG__;"
+        "  border-radius: 4px;"
+        "}"
+        "#railMonoLabel {"
+        "  font-family: 'Geist Mono', 'SFMono-Regular', Menlo, monospace;"
+        "  font-size: 11px;"
+        "  font-weight: 500;"
+        "  color: __INK_SEC__;"
         "}"
         "#demoInputField, #addWordInputField {"
-        "  background-color: %5;"
-        "  border: 1px solid %3;"
-        "  border-radius: 7px;"
-        "  padding: 6px 10px;"
+        "  background-color: __ELEV__;"
+        "  border: 1px solid __LINE__;"
+        "  border-radius: 8px;"
+        "  padding: 7px 11px;"
         "  font-size: 13px;"
-        "  color: %2;"
+        "  color: __INK__;"
         "}"
         "#demoInputField:focus, #addWordInputField:focus {"
-        "  border: 1.5px solid %7;"
+        "  border: 1.5px solid __INK__;"
         "}"
         "#demoFeedbackLabel, #addWordStatusLabel {"
         "  font-size: 11px;"
-        "  color: %4;"
+        "  color: __INK_SEC__;"
         "}"
         "#shortcutBannerText {"
         "  font-size: 13px;"
-        "  color: %2;"
+        "  color: __INK__;"
         "  font-weight: 600;"
         "}"
         "#shortcutHintText {"
         "  font-size: 12px;"
-        "  color: %4;"
+        "  color: __INK_SEC__;"
         "  font-weight: 400;"
         "}"
         "#keycapBadge {"
-        "  background-color: %8;"
-        "  border: 1px solid %9;"
+        "  background-color: __PILL__;"
+        "  border: 1px solid __LINE_STRONG__;"
         "  border-radius: 6px;"
-        "  color: %2;"
-        "  font-size: 12px;"
-        "  font-weight: 700;"
-        "  padding: 4px 8px;"
+        "  font-family: 'Geist Mono', 'SFMono-Regular', Menlo, monospace;"
+        "  color: __INK__;"
+        "  font-size: 11px;"
+        "  font-weight: 600;"
+        "  padding: 3px 8px;"
         "  min-width: 22px;"
         "}"
         "#addWordBtn {"
-        "  background-color: %8;"
-        "  border: 1px solid %9;"
-        "  border-radius: 6px;"
-        "  color: %2;"
+        "  background-color: __PILL__;"
+        "  border: 1px solid __LINE_STRONG__;"
+        "  border-radius: 8px;"
+        "  color: __INK__;"
         "  font-size: 12px;"
         "  font-weight: 600;"
         "  padding: 4px 14px;"
         "}"
         "#addWordBtn:hover {"
-        "  border-color: %7;"
+        "  border-color: __INK__;"
         "}"
         "#permRowTitle {"
         "  font-size: 13px;"
-        "  color: %2;"
+        "  color: __INK__;"
         "  font-weight: 600;"
         "}"
         "#permRowSubtitle {"
         "  font-size: 11px;"
-        "  color: %4;"
+        "  color: __INK_SEC__;"
         "  font-weight: 400;"
         "}"
         "#permDivider {"
-        "  background-color: %3;"
+        "  background-color: __LINE__;"
         "  height: 1px;"
         "  border: none;"
         "}"
@@ -1110,94 +1269,104 @@ void PermissionDialog::applyTheme() {
         "  font-weight: 600;"
         "}"
         "#permActionBtn {"
-        "  background-color: %8;"
-        "  border: 1px solid %9;"
-        "  border-radius: 6px;"
-        "  padding: 5px 12px;"
+        "  background-color: __PILL__;"
+        "  border: 1px solid __LINE_STRONG__;"
+        "  border-radius: 14px;"
+        "  padding: 0px 14px;"
         "  font-size: 11px;"
         "  font-weight: 600;"
-        "  color: %2;"
+        "  color: __INK__;"
         "}"
         "#permActionBtn:hover {"
-        "  border-color: %7;"
+        "  border-color: __INK__;"
         "}"
         "#ghostInfoCard, #privacyInfoCard {"
-        "  background-color: %6;"
-        "  border: 1px solid %3;"
-        "  border-radius: 10px;"
+        "  background-color: __ELEV__;"
+        "  border: 1px solid __LINE__;"
+        "  border-radius: 12px;"
         "}"
         "#ghostCardTitle, #privCardTitle {"
-        "  font-size: 12px;"
+        "  font-size: 12.5px;"
         "  font-weight: 600;"
-        "  color: %2;"
+        "  color: __INK__;"
         "}"
         "#betaBadge {"
-        "  background-color: %8;"
-        "  border: 1px solid %9;"
-        "  border-radius: 4px;"
-        "  color: %4;"
+        "  background-color: __PILL__;"
+        "  border: 1px solid __LINE_STRONG__;"
+        "  border-radius: 11px;"
+        "  font-family: 'Geist Mono', 'SFMono-Regular', Menlo, monospace;"
+        "  color: __INK_SEC__;"
         "  font-size: 10px;"
         "  font-weight: 600;"
-        "  padding: 2px 6px;"
+        "  padding: 0px 9px;"
         "}"
         "#ghostOptInBtn {"
-        "  background-color: %8;"
-        "  border: 1px solid %9;"
-        "  border-radius: 6px;"
-        "  padding: 4px 12px;"
+        "  background-color: __PILL__;"
+        "  border: 1px solid __LINE_STRONG__;"
+        "  border-radius: 14px;"
+        "  padding: 0px 14px;"
         "  font-size: 11px;"
         "  font-weight: 600;"
-        "  color: %2;"
+        "  color: __INK__;"
         "}"
         "#ghostOptInBtn:hover {"
-        "  border-color: %7;"
+        "  border-color: __INK__;"
         "}"
         "#ghostOptInBtn:checked {"
-        "  background-color: %7;"
-        "  border: 1px solid %7;"
+        "  background-color: __GREEN__;"
+        "  border: 1px solid __GREEN__;"
         "  color: #FFFFFF;"
         "}"
         "#ghostCardSubtitle, #privCardSubtitle {"
         "  font-size: 11px;"
-        "  color: %4;"
-        "  line-height: 1.4;"
+        "  color: __INK_SEC__;"
+        "  line-height: 1.45;"
         "}"
         "#permNoteLabel {"
         "  font-size: 12px;"
         "  font-weight: 500;"
-        "  color: %4;"
+        "  color: __INK_SEC__;"
         "  padding: 2px 0;"
         "}"
         "#secondaryTextBtn {"
         "  background: transparent;"
-        "  border: none;"
-        "  color: %4;"
+        "  border: 1px solid __LINE__;"
+        "  border-radius: 18px;"
+        "  color: __INK_SEC__;"
         "  font-size: 13px;"
         "  font-weight: 500;"
-        "  padding: 6px 12px;"
+        "  padding: 0px 18px;"
         "}"
         "#secondaryTextBtn:hover {"
-        "  color: %2;"
+        "  color: __INK__;"
+        "  border-color: __LINE_STRONG__;"
         "}"
         "#primaryAccentBtn {"
-        "  background-color: %7;"
-        "  color: #FFFFFF;"
+        "  background-color: __CTA_BG__;"
+        "  color: __CTA_INK__;"
         "  border: none;"
-        "  border-radius: 8px;"
-        "  padding: 8px 24px;"
+        "  border-radius: 18px;"
+        "  padding: 0px 24px;"
         "  font-size: 13px;"
         "  font-weight: 600;"
         "}"
         "#primaryAccentBtn:hover {"
-        "  background-color: #16A34A;"
+        "  background-color: __CTA_HOVER__;"
         "}"
-        "#primaryAccentBtn:pressed {"
-        "  background-color: #15803D;"
-        "}"
-    ).arg(
-        mainBg, titleColor, cardBorder, subtitleColor, cardBg,
-        boxBg, accentColor, keycapBg, keycapBorder
-    ));
+    );
+    css.replace("__BG_PAGE__", bgPage);
+    css.replace("__SURFACE__", surface);
+    css.replace("__ELEV__", surfaceElev);
+    css.replace("__LINE_STRONG__", lineStrong);
+    css.replace("__LINE__", line);
+    css.replace("__INK_SEC__", inkSecondary);
+    css.replace("__INK__", ink);
+    css.replace("__PILL__", surfacePill);
+    css.replace("__CTA_BG__", ctaBg);
+    css.replace("__CTA_INK__", ctaInk);
+    css.replace("__CTA_HOVER__", ctaHover);
+    css.replace("__GREEN__", accentGreen);
+    setStyleSheet(css);
 }
 
 // ============================================================================
@@ -1208,14 +1377,21 @@ void PermissionDialog::checkPermissions() {
     bool im = checkInputMonitoringPermission();
     bool ax = checkAccessibilityPermission(false);
 
+    QString grantedStyle = isDarkMode_
+        ? "color: #22C55E; background: #142B1D; font-weight: 600; padding: 0px 10px; border-radius: 12px; font-size: 11px;"
+        : "color: #16A34A; background: #DCFCE7; font-weight: 600; padding: 0px 10px; border-radius: 12px; font-size: 11px;";
+    QString requiredStyle = isDarkMode_
+        ? "color: #A8ABB0; background: #202024; font-weight: 500; padding: 0px 10px; border-radius: 12px; font-size: 11px;"
+        : "color: #5C5F64; background: #EEEFF0; font-weight: 500; padding: 0px 10px; border-radius: 12px; font-size: 11px;";
+
     if (imStatusLabel_ && imActionButton_) {
         if (im) {
             imStatusLabel_->setText(tr("Granted"));
-            imStatusLabel_->setStyleSheet("color: #16A34A; background: #DCFCE7; font-weight: 600; padding: 4px 8px; border-radius: 6px; font-size: 11px;");
+            imStatusLabel_->setStyleSheet(grantedStyle);
             imActionButton_->setVisible(false);
         } else {
             imStatusLabel_->setText(tr("Required"));
-            imStatusLabel_->setStyleSheet("color: #6B7280; background: #F3F4F6; font-weight: 500; padding: 4px 8px; border-radius: 6px; font-size: 11px;");
+            imStatusLabel_->setStyleSheet(requiredStyle);
             imActionButton_->setVisible(true);
         }
     }
@@ -1223,11 +1399,11 @@ void PermissionDialog::checkPermissions() {
     if (axStatusLabel_ && axActionButton_) {
         if (ax) {
             axStatusLabel_->setText(tr("Granted"));
-            axStatusLabel_->setStyleSheet("color: #16A34A; background: #DCFCE7; font-weight: 600; padding: 4px 8px; border-radius: 6px; font-size: 11px;");
+            axStatusLabel_->setStyleSheet(grantedStyle);
             axActionButton_->setVisible(false);
         } else {
             axStatusLabel_->setText(tr("Required"));
-            axStatusLabel_->setStyleSheet("color: #6B7280; background: #F3F4F6; font-weight: 500; padding: 4px 8px; border-radius: 6px; font-size: 11px;");
+            axStatusLabel_->setStyleSheet(requiredStyle);
             axActionButton_->setVisible(true);
         }
     }

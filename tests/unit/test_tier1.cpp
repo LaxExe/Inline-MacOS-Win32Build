@@ -216,6 +216,106 @@ TEST_F(Tier1Test, PreservesOrdinalsAndNumericUnits) {
     EXPECT_EQ(correctWord(L"this9", dict, cfg).corrected, L"this");
 }
 
+TEST_F(Tier1Test, RepairsStickyShiftCapitalization) {
+    EXPECT_EQ(correctWord(L"THis", dict, cfg).corrected, L"This");
+    EXPECT_EQ(correctWord(L"HEllo", dict, cfg).corrected, L"Hello");
+    EXPECT_EQ(correctWord(L"WOrld", dict, cfg).corrected, L"World");
+    EXPECT_EQ(correctWord(L"WHen", dict, cfg).corrected, L"When");
+    EXPECT_EQ(correctWord(L"THsi", dict, cfg).corrected, L"This");
+    EXPECT_EQ(correctWord(L"DOnt", dict, cfg).corrected, L"Don't");
+
+    // Must never touch short acronyms or mixed-case tech tokens
+    EXPECT_FALSE(correctWord(L"iOS", dict, cfg).didCorrect);
+    EXPECT_FALSE(correctWord(L"macOS", dict, cfg).didCorrect);
+}
+
+TEST_F(Tier1Test, CollapsesKeyBounceRepeatedLetters) {
+    EXPECT_EQ(correctWord(L"realllly", dict, cfg).corrected, L"really");
+    EXPECT_EQ(correctWord(L"hellooo", dict, cfg).corrected, L"hello");
+    EXPECT_EQ(correctWord(L"pleeease", dict, cfg).corrected, L"please");
+    EXPECT_EQ(correctWord(L"goood", dict, cfg).corrected, L"good");
+    EXPECT_EQ(correctWord(L"sooorry", dict, cfg).corrected, L"sorry");
+    EXPECT_EQ(correctWord(L"Hellooo", dict, cfg).corrected, L"Hello");
+}
+
+TEST_F(Tier1Test, FixesLowercaseIContractionsAndCompoundContractions) {
+    EXPECT_EQ(correctWord(L"i'm", dict, cfg).corrected, L"I'm");
+    EXPECT_EQ(correctWord(L"i've", dict, cfg).corrected, L"I've");
+    EXPECT_EQ(correctWord(L"i'll", dict, cfg).corrected, L"I'll");
+    EXPECT_EQ(correctWord(L"i'd", dict, cfg).corrected, L"I'd");
+    EXPECT_EQ(correctWord(L"hes", dict, cfg).corrected, L"he's");
+    EXPECT_EQ(correctWord(L"shes", dict, cfg).corrected, L"she's");
+    EXPECT_EQ(correctWord(L"didint", dict, cfg).corrected, L"didn't");
+    EXPECT_EQ(correctWord(L"dosent", dict, cfg).corrected, L"doesn't");
+    EXPECT_EQ(correctWord(L"idont", dict, cfg).corrected, L"I don't");
+    EXPECT_EQ(correctWord(L"icant", dict, cfg).corrected, L"I can't");
+    EXPECT_EQ(correctWord(L"iwont", dict, cfg).corrected, L"I won't");
+    EXPECT_EQ(correctWord(L"youdont", dict, cfg).corrected, L"you don't");
+    EXPECT_EQ(correctWord(L"wedont", dict, cfg).corrected, L"we don't");
+    EXPECT_EQ(correctWord(L"thankyou", dict, cfg).corrected, L"thank you");
+    EXPECT_EQ(correctWord(L"incase", dict, cfg).corrected, L"in case");
+    EXPECT_EQ(correctWord(L"aswell", dict, cfg).corrected, L"as well");
+    EXPECT_EQ(correctWord(L"ot", dict, cfg).corrected, L"to");
+    EXPECT_FALSE(correctWord(L"OT", dict, cfg).didCorrect);
+}
+
+TEST_F(Tier1Test, ProtectsCodeIdentifiersExtensionsAndTechTerms) {
+    const std::vector<std::wstring> protectedTerms = {
+        L"cpp", L"tsx", L"jsx", L"yml", L"dmg", L"icns", L"cmake", L"ninja",
+        L"claude", L"gemini", L"vercel", L"supabase", L"figma", L"linear",
+        L"my_var", L"user_id", L"0xdeadbeef", L"dev@inline.app"
+    };
+    for (const auto& term : protectedTerms) {
+        auto res = correctWord(term, dict, cfg);
+        EXPECT_FALSE(res.didCorrect) << "Protected tech/code token should not be autocorrected";
+        EXPECT_EQ(res.corrected, term);
+    }
+}
+
+TEST_F(Tier1Test, FixesMisplacedApostrophesAndCommonRunTogethers) {
+    // Misplaced apostrophe in contractions (hitting ' one key early)
+    EXPECT_EQ(correctWord(L"do'nt", dict, cfg).corrected, L"don't");
+    EXPECT_EQ(correctWord(L"ca'nt", dict, cfg).corrected, L"can't");
+    EXPECT_EQ(correctWord(L"wo'nt", dict, cfg).corrected, L"won't");
+    EXPECT_EQ(correctWord(L"did'nt", dict, cfg).corrected, L"didn't");
+    EXPECT_EQ(correctWord(L"does'nt", dict, cfg).corrected, L"doesn't");
+    EXPECT_EQ(correctWord(L"is'nt", dict, cfg).corrected, L"isn't");
+    EXPECT_EQ(correctWord(L"was'nt", dict, cfg).corrected, L"wasn't");
+    EXPECT_EQ(correctWord(L"would'nt", dict, cfg).corrected, L"wouldn't");
+    EXPECT_EQ(correctWord(L"could'nt", dict, cfg).corrected, L"couldn't");
+    EXPECT_EQ(correctWord(L"should'nt", dict, cfg).corrected, L"shouldn't");
+
+    // High-frequency missing-space two-word phrases
+    EXPECT_EQ(correctWord(L"inthe", dict, cfg).corrected, L"in the");
+    EXPECT_EQ(correctWord(L"onthe", dict, cfg).corrected, L"on the");
+    EXPECT_EQ(correctWord(L"tothe", dict, cfg).corrected, L"to the");
+    EXPECT_EQ(correctWord(L"forthe", dict, cfg).corrected, L"for the");
+    EXPECT_EQ(correctWord(L"ofthe", dict, cfg).corrected, L"of the");
+    EXPECT_EQ(correctWord(L"andthe", dict, cfg).corrected, L"and the");
+    EXPECT_EQ(correctWord(L"withthe", dict, cfg).corrected, L"with the");
+    EXPECT_EQ(correctWord(L"thisis", dict, cfg).corrected, L"this is");
+    EXPECT_EQ(correctWord(L"iam", dict, cfg).corrected, L"I am");
+    EXPECT_EQ(correctWord(L"ithink", dict, cfg).corrected, L"I think");
+    EXPECT_EQ(correctWord(L"iwant", dict, cfg).corrected, L"I want");
+    EXPECT_EQ(correctWord(L"ineed", dict, cfg).corrected, L"I need");
+    EXPECT_EQ(correctWord(L"ihave", dict, cfg).corrected, L"I have");
+    EXPECT_EQ(correctWord(L"letme", dict, cfg).corrected, L"let me");
+    EXPECT_EQ(correctWord(L"wantto", dict, cfg).corrected, L"want to");
+    EXPECT_EQ(correctWord(L"needto", dict, cfg).corrected, L"need to");
+    EXPECT_EQ(correctWord(L"haveto", dict, cfg).corrected, L"have to");
+    EXPECT_EQ(correctWord(L"goingto", dict, cfg).corrected, L"going to");
+
+    // Fast QWERTY & transposition slips
+    EXPECT_EQ(correctWord(L"tge", dict, cfg).corrected, L"the");
+    EXPECT_EQ(correctWord(L"yhe", dict, cfg).corrected, L"the");
+    EXPECT_EQ(correctWord(L"wrok", dict, cfg).corrected, L"work");
+    EXPECT_EQ(correctWord(L"fomr", dict, cfg).corrected, L"form");
+    EXPECT_EQ(correctWord(L"rfom", dict, cfg).corrected, L"from");
+    EXPECT_EQ(correctWord(L"mkae", dict, cfg).corrected, L"make");
+    EXPECT_EQ(correctWord(L"tiem", dict, cfg).corrected, L"time");
+    EXPECT_EQ(correctWord(L"baout", dict, cfg).corrected, L"about");
+}
+
 
 
 

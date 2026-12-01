@@ -57,10 +57,11 @@ fi
 # 5. Fetch bundled language model & llama.cpp runtime if not present
 ./tools/fetch_model.sh
 
-# 6. Build Release bundle
+# 6. Build Release bundle cleanly (remove stale macdeployqt Frameworks/qt.conf before relinking)
 echo -e "\n${BOLD}Building Inline (Release)...${NC}"
+rm -rf build_release/gui/Inline.app
 cmake -B build_release $CMAKE_FLAGS
-cmake --build build_release -j$(sysctl -n hw.ncpu || echo 4)
+cmake --build build_release --target Inline InlinePredictor -j$(sysctl -n hw.ncpu || echo 4)
 
 APP_SRC="build_release/gui/Inline.app"
 if [ ! -d "$APP_SRC" ]; then
@@ -68,7 +69,14 @@ if [ ! -d "$APP_SRC" ]; then
     exit 1
 fi
 
-# 6. Install to Applications
+# 6b. Bundle Qt frameworks cleanly via macdeployqt so Inline never loads duplicate Qt binaries
+MACDEPLOYQT=$(which macdeployqt 2>/dev/null || find /opt/homebrew /usr/local -name macdeployqt 2>/dev/null | head -n 1)
+if [ -n "$MACDEPLOYQT" ]; then
+    echo -e "\n${BOLD}Bundling Qt frameworks via macdeployqt...${NC}"
+    "$MACDEPLOYQT" "$APP_SRC" -always-overwrite || true
+fi
+
+# 7. Install to Applications
 TARGET_DIR="/Applications"
 if [ ! -w "$TARGET_DIR" ]; then
     TARGET_DIR="$HOME/Applications"
@@ -77,10 +85,15 @@ fi
 
 DEST_APP="$TARGET_DIR/Inline.app"
 echo -e "\nInstalling to: ${GREEN}$DEST_APP${NC}"
+pkill -x Inline 2>/dev/null || true
+pkill -x InlinePredictor 2>/dev/null || true
 rm -rf "$DEST_APP"
 cp -R "$APP_SRC" "$DEST_APP"
 
-# 7. Ad-hoc codesign with bundle identifier
+# 8. Ad-hoc codesign helper and app bundle with explicit bundle identifier
+if [ -f "$DEST_APP/Contents/MacOS/InlinePredictor" ]; then
+    codesign --force --sign - "$DEST_APP/Contents/MacOS/InlinePredictor" 2>/dev/null || true
+fi
 codesign --force --deep --sign - -i com.inline.mac "$DEST_APP" 2>/dev/null || true
 
 echo -e "\n${BOLD}${GREEN}✔ Installation successful!${NC}"

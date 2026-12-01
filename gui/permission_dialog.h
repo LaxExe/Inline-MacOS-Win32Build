@@ -98,6 +98,7 @@ private:
     QPoint dragOffset_;
 
     // Header controls
+    QLabel* brandIconLabel_ = nullptr;
     StepProgressWidget* progressWidget_ = nullptr;
     QPushButton* themeToggleBtn_ = nullptr;
     QLabel* privacyLabel_ = nullptr;
