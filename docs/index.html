@@ -1565,7 +1565,7 @@
             <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>
           </svg>
         </button>
-        <a href="https://github.com/LaxExe/Inline-MacOS-Win32Build/releases/download/v1.10/Inline-v1.10-macOS.dmg" class="nav-cta-pill">
+        <a href="https://github.com/LaxExe/Inline-MacOS-Win32Build/releases/download/v1.12/Inline-v1.12-macOS.dmg" class="nav-cta-pill">
           <span>Download</span>
         </a>
       </div>
@@ -1586,9 +1586,9 @@
         </p>
 
         <div class="hero-cta-row">
-          <a href="https://github.com/LaxExe/Inline-MacOS-Win32Build/releases/download/v1.10/Inline-v1.10-macOS.dmg" class="btn-hero-primary" id="downloadMacBtn">
+          <a href="https://github.com/LaxExe/Inline-MacOS-Win32Build/releases/download/v1.12/Inline-v1.12-macOS.dmg" class="btn-hero-primary" id="downloadMacBtn">
             <svg viewBox="0 0 384 512" aria-hidden="true"><path d="M318.7 268.7c-.2-36.7 16.4-64.4 50-84.8-18.8-26.9-47.2-41.7-84.7-44.6-35.5-2.8-74.3 20.7-88.5 20.7-15 0-49.4-19.7-76.4-19.7C63.3 141.2 4 184.8 4 273.5q0 39.3 14.4 81.2c12.8 36.7 59 126.7 107.2 125.2 25.2-.6 43-17.9 75.8-17.9 31.8 0 48.3 17.9 76.4 17.9 48.6-.7 90.4-82.5 102.6-119.3-65.2-30.7-61.7-90-61.7-91.9zm-56.6-164.2c27.3-32.4 24.8-61.9 24-72.5-24.1 1.4-52 16.4-67.9 34.9-17.5 19.8-27.8 44.3-25.6 71.9 26.1 2 49.9-11.4 69.5-34.3z"/></svg>
-            <span>Download for Mac (v1.10)</span>
+            <span>Download for Mac (v1.12)</span>
           </a>
           <a href="#demo" class="btn-hero-secondary">
             <span>Try live playground</span>
@@ -2316,8 +2316,8 @@ CGEventRef <span class="fn">MacKeyboardHook::eventTapCallback</span>(CGEventTapP
             </p>
           </div>
           <div>
-            <a href="https://github.com/LaxExe/Inline-MacOS-Win32Build/releases/download/v1.10/Inline-v1.10-macOS.dmg" class="btn-hero-primary" style="width: 100%; justify-content: center; height: 42px; font-size: 13.5px;">
-              <span>Download Inline-v1.10-macOS.dmg</span>
+            <a href="https://github.com/LaxExe/Inline-MacOS-Win32Build/releases/download/v1.12/Inline-v1.12-macOS.dmg" class="btn-hero-primary" style="width: 100%; justify-content: center; height: 42px; font-size: 13.5px;">
+              <span>Download Inline-v1.12-macOS.dmg</span>
             </a>
           </div>
         </div>
@@ -2418,7 +2418,7 @@ CGEventRef <span class="fn">MacKeyboardHook::eventTapCallback</span>(CGEventTapP
           <div class="footer-col-title">Resources</div>
           <div class="footer-link-list">
             <a href="https://github.com/LaxExe/Inline-MacOS-Win32Build" target="_blank" rel="noopener">GitHub Repository</a>
-            <a href="https://github.com/LaxExe/Inline-MacOS-Win32Build/releases" target="_blank" rel="noopener">macOS Releases (v1.10)</a>
+            <a href="https://github.com/LaxExe/Inline-MacOS-Win32Build/releases" target="_blank" rel="noopener">macOS Releases (v1.12)</a>
             <a href="https://github.com/LaxExe/Inline-MacOS-Win32Build/tree/windows-branch" target="_blank" rel="noopener">Windows Branch (Beta)</a>
             <a href="#shortcuts">Keyboard Shortcuts</a>
           </div>
@@ -2798,64 +2798,269 @@ CGEventRef <span class="fn">MacKeyboardHook::eventTapCallback</span>(CGEventTapP
         return true;
       }
 
+      function isSingleTitleCase(s) {
+        return s.length >= 3 && /^[A-Z][a-z]+$/.test(s);
+      }
+
+      function isStickyShift(s) {
+        return s.length >= 4 && /^[A-Z]{2}[a-z]{2,}$/.test(s);
+      }
+
+      function isStickyShift3(s, lowerTyped) {
+        if (s.length !== 3 || !/^[A-Z]{2}[a-z]$/.test(s)) return false;
+        if (s[2] === 's' || s[2] === 'z') return false;
+        return (uni.get(lowerTyped) || 0) >= 50000000;
+      }
+
+      function isInvertedCapsLock(s, lowerTyped) {
+        if (s.length < 4 || !/^[a-z][A-Z]{3,}$/.test(s)) return false;
+        return (uni.get(lowerTyped) || 0) >= 500000;
+      }
+
       function applyCasing(corrected, originalTyped) {
         if (!corrected) return corrected;
         if (isAllUpper(originalTyped)) return corrected.toUpperCase();
-        if (isCapitalized(originalTyped) || /^[A-Z]/.test(originalTyped)) {
+        if (isStickyShift(originalTyped) || isCapitalized(originalTyped) || /^[A-Z]/.test(originalTyped)) {
           return corrected[0].toUpperCase() + corrected.slice(1);
         }
         return corrected;
       }
 
+      function isAdjacentTransposition(a, b) {
+        if (a.length !== b.length || a.length < 2) return false;
+        let i = 0;
+        while (i < a.length && a.charCodeAt(i) === b.charCodeAt(i)) i++;
+        if (i + 1 >= a.length) return false;
+        return a[i] === b[i + 1] && a[i + 1] === b[i] && a.slice(i + 2) === b.slice(i + 2);
+      }
+
       function typoShapeBonus(typed, cand, distance) {
+        let bonus = 0.0;
+        if (typed && cand) {
+          if (typed[0] === cand[0]) bonus += 0.55;
+          if (typed[typed.length - 1] === cand[cand.length - 1]) bonus += 0.25;
+        }
         if (distance === 1) {
-          if (typed.length === cand.length) {
-            const diffs = [];
-            for (let i = 0; i < typed.length; i++) {
-              if (typed.charCodeAt(i) !== cand.charCodeAt(i)) diffs.push(i);
-            }
-            if (diffs.length === 2 && diffs[1] === diffs[0] + 1 &&
-                typed[diffs[0]] === cand[diffs[1]] && typed[diffs[1]] === cand[diffs[0]]) {
-              return 2.5;
-            }
-          }
-          if (typed.length + 1 === cand.length && isSubsequence(typed, cand)) return 2.8;
+          if (isAdjacentTransposition(typed, cand)) return bonus + 2.5;
+          if (typed.length + 1 === cand.length && isSubsequence(typed, cand)) return bonus + 2.8;
           if (typed.length === cand.length) {
             for (let i = 0; i < typed.length; i++) {
               if (typed[i] !== cand[i]) {
-                return areKeyboardNeighbors(typed[i], cand[i]) ? 1.0 : 0.2;
+                if (areKeyboardNeighbors(typed[i], cand[i])) return bonus + 1.05;
+                if ('aeiou'.includes(typed[i]) && 'aeiou'.includes(cand[i])) return bonus + 0.75;
+                return bonus;
               }
             }
           }
-          if (typed.length === cand.length + 1 && isSubsequence(cand, typed)) return 0.8;
-          return 0.0;
+          if (typed.length === cand.length + 1 && isSubsequence(cand, typed)) return bonus + 0.85;
+          return bonus;
         }
         if (distance === 2) {
-          if (typed.length + 2 === cand.length && isSubsequence(typed, cand)) return 1.2;
-          if (typed.length === cand.length + 2 && isSubsequence(cand, typed)) return 0.6;
+          if (typed.length + 2 === cand.length && isSubsequence(typed, cand)) return bonus + 1.25;
+          if (typed.length === cand.length + 2 && isSubsequence(cand, typed)) return bonus + 0.65;
         }
-        return 0.0;
+        return bonus;
       }
 
       const COMMON_EXPANSIONS = {
-        i: 'I', im: "I'm", ive: "I've", id: "I'd", ill: "I'll",
-        dont: "don't", cant: "can't", wont: "won't", didnt: "didn't", doesnt: "doesn't",
-        isnt: "isn't", arent: "aren't", wasnt: "wasn't", werent: "weren't",
-        hasnt: "hasn't", havent: "haven't", hadnt: "hadn't",
-        couldnt: "couldn't", shouldnt: "shouldn't", wouldnt: "wouldn't",
-        theyre: "they're", youre: "you're", weve: "we've", theyve: "they've", youve: "you've",
+        i: 'I', im: "I'm", "i'm": "I'm", ive: "I've", "i've": "I've", "iv'e": "I've",
+        id: "I'd", "i'd": "I'd", ill: "I'll", "i'll": "I'll",
+        dont: "don't", "do'nt": "don't", "dont't": "don't", dnot: "don't",
+        cant: "can't", "ca'nt": "can't", "cant't": "can't", cnat: "can't",
+        wont: "won't", "wo'nt": "won't", "wont't": "won't",
+        didnt: "didn't", "did'nt": "didn't", didint: "didn't", didtn: "didn't",
+        doesnt: "doesn't", "does'nt": "doesn't", dosent: "doesn't", doesint: "doesn't", doenst: "doesn't",
+        isnt: "isn't", "is'nt": "isn't", isint: "isn't",
+        arent: "aren't", "are'nt": "aren't",
+        wasnt: "wasn't", "was'nt": "wasn't", wasint: "wasn't",
+        werent: "weren't", "were'nt": "weren't",
+        hasnt: "hasn't", "has'nt": "hasn't",
+        havent: "haven't", "have'nt": "haven't", havnt: "haven't",
+        hadnt: "hadn't", "had'nt": "hadn't",
+        couldnt: "couldn't", "could'nt": "couldn't", couldint: "couldn't", coudlnt: "couldn't",
+        shouldnt: "shouldn't", "should'nt": "shouldn't", shouldint: "shouldn't", shoudlnt: "shouldn't",
+        wouldnt: "wouldn't", "would'nt": "wouldn't", wouldint: "wouldn't", woudlnt: "wouldn't",
+        theyre: "they're", "theyr'e": "they're", youre: "you're", "your'e": "you're", "wer'e": "we're",
+        weve: "we've", "wev'e": "we've", theyve: "they've", "theyv'e": "they've", youve: "you've", "youv'e": "you've",
         whats: "what's", thats: "that's", lets: "let's", theres: "there's", heres: "here's",
-        hows: "how's", whos: "who's", wheres: "where's",
+        hows: "how's", whos: "who's", wheres: "where's", whens: "when's", whys: "why's",
+        hes: "he's", shes: "she's", youd: "you'd", theyd: "they'd", whod: "who'd",
         couldve: "could've", shouldve: "should've", wouldve: "would've",
         mustnt: "mustn't", mightnt: "mightn't", neednt: "needn't",
-        itll: "it'll", yall: "y'all", youll: "you'll", theyll: "they'll",
-        doenst: "doesn't", knwo: 'know', smothly: 'smoothly', applicaiton: 'application',
-        nessasry: 'necessary', permision: 'permission', troble: 'trouble',
-        imediatly: 'immediately', completly: 'completely', autp: 'auto',
-        autpcrreccts: 'autocorrects', teh: 'the', het: 'the', th: 'the', ths: 'this',
-        intdo: 'into', duto: 'auto', neht: 'next', asw: 'as', wors: 'words',
-        alot: 'a lot', fo: 'of', og: 'of'
+        itll: "it'll", yall: "y'all", youll: "you'll", theyll: "they'll", aint: "ain't", oclock: "o'clock",
+        alot: 'a lot', thankyou: 'thank you', incase: 'in case', aswell: 'as well', infact: 'in fact',
+        noone: 'no one', infront: 'in front', kindof: 'kind of', sortof: 'sort of', outof: 'out of',
+        dueto: 'due to', upto: 'up to', donot: 'do not', dontknow: "don't know",
+        idont: "I don't", icant: "I can't", iwont: "I won't", ididnt: "I didn't", imnot: "I'm not",
+        iam: 'I am', iknow: 'I know', ineed: 'I need', iwas: 'I was', iwill: 'I will', iwould: 'I would',
+        icould: 'I could', ishould: 'I should', youknow: 'you know', giveme: 'give me', tellme: 'tell me',
+        showme: 'show me', tryingto: 'trying to', ableto: 'able to', usedto: 'used to', supposedto: 'supposed to',
+        howare: 'how are', whatis: 'what is', thatis: 'that is', thereis: 'there is', hereis: 'here is',
+        goodmorning: 'good morning', goodnight: 'good night', highschool: 'high school', rightnow: 'right now',
+        sothat: 'so that', aslong: 'as long', asfar: 'as far', assoon: 'as soon', evenif: 'even if', eventhough: 'even though',
+        modnay: 'Monday', tuesady: 'Tuesday', tuedsay: 'Tuesday', wednsday: 'Wednesday', wendesday: 'Wednesday',
+        wensday: 'Wednesday', thrusday: 'Thursday', thurday: 'Thursday', fridy: 'Friday', firday: 'Friday',
+        satruday: 'Saturday', satuday: 'Saturday', sudnay: 'Sunday', janurary: 'January', feburary: 'February',
+        febuary: 'February', setpember: 'September', ocotber: 'October', novmeber: 'November', decmeber: 'December',
+        califronia: 'California', massachusets: 'Massachusetts', pennslvania: 'Pennsylvania', conneticut: 'Connecticut',
+        missisipi: 'Mississippi', tenessee: 'Tennessee', minnisota: 'Minnesota', ontairo: 'Ontario', saskachewan: 'Saskatchewan',
+        fo: 'of', og: 'of', ot: 'to', teh: 'the', hte: 'the', het: 'the', th: 'the', tge: 'the', yhe: 'the',
+        ths: 'this', thsi: 'this', tihs: 'this', adn: 'and', taht: 'that', waht: 'what', wiht: 'with',
+        jsut: 'just', yuo: 'you', ahve: 'have', tehy: 'they', intdo: 'into', duto: 'auto', neht: 'next',
+        asw: 'as', wors: 'words', knwo: 'know', smothly: 'smoothly', applicaiton: 'application',
+        nessasry: 'necessary', neccessary: 'necessary', permision: 'permission', troble: 'trouble',
+        imediatly: 'immediately', immediatly: 'immediately', completly: 'completely', unfortunatly: 'unfortunately',
+        definately: 'definitely', definatly: 'definitely', recieve: 'receive', seperate: 'separate',
+        tommorow: 'tomorrow', tomorow: 'tomorrow', enviroment: 'environment', goverment: 'government',
+        developement: 'development', managment: 'management', knowlege: 'knowledge', maintenence: 'maintenance',
+        persistant: 'persistent', priviledge: 'privilege', recomend: 'recommend', relevent: 'relevant',
+        sucessful: 'successful', truely: 'truly', usefull: 'useful', wierd: 'weird', freind: 'friend',
+        thier: 'their', untill: 'until', becuase: 'because', beacuse: 'because', becasue: 'because',
+        woudl: 'would', shoudl: 'should', coudl: 'could', autp: 'auto', autpcrreccts: 'autocorrects'
       };
+
+      const ALWAYS_CAP_PROPER_NOUNS = new Set([
+        'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday',
+        'mondays', 'tuesdays', 'wednesdays', 'thursdays', 'fridays', 'saturdays', 'sundays',
+        'january', 'february', 'april', 'june', 'july', 'august', 'september', 'october', 'november', 'december',
+        'alabama', 'alaska', 'arizona', 'arkansas', 'california', 'colorado', 'connecticut', 'delaware',
+        'florida', 'georgia', 'hawaii', 'idaho', 'illinois', 'indiana', 'iowa', 'kansas', 'kentucky',
+        'louisiana', 'maine', 'maryland', 'massachusetts', 'michigan', 'minnesota', 'mississippi',
+        'missouri', 'montana', 'nebraska', 'nevada', 'ohio', 'oklahoma', 'oregon', 'pennsylvania',
+        'tennessee', 'texas', 'utah', 'vermont', 'virginia', 'washington', 'wisconsin', 'wyoming',
+        'york', 'hampshire', 'carolina', 'dakota',
+        'ontario', 'quebec', 'alberta', 'manitoba', 'saskatchewan', 'newfoundland', 'labrador', 'yukon', 'nunavut',
+        'columbia', 'scotia', 'brunswick',
+        'africa', 'antarctica', 'asia', 'australia', 'europe', 'canada', 'america', 'mexico', 'england',
+        'scotland', 'ireland', 'wales', 'france', 'germany', 'italy', 'spain', 'portugal', 'brazil',
+        'argentina', 'colombia', 'peru', 'india', 'japan', 'korea', 'vietnam', 'thailand', 'indonesia',
+        'philippines', 'malaysia', 'singapore', 'taiwan', 'russia', 'ukraine', 'poland', 'sweden',
+        'norway', 'denmark', 'finland', 'netherlands', 'belgium', 'switzerland', 'austria', 'greece',
+        'egypt', 'nigeria', 'kenya', 'israel', 'pakistan', 'bangladesh',
+        'toronto', 'vancouver', 'montreal', 'ottawa', 'calgary', 'edmonton', 'waterloo', 'mississauga',
+        'brampton', 'markham', 'winnipeg', 'halifax', 'london', 'paris', 'berlin', 'munich', 'zurich',
+        'amsterdam', 'madrid', 'barcelona', 'rome', 'milan', 'tokyo', 'osaka', 'kyoto', 'seoul',
+        'beijing', 'shanghai', 'shenzhen', 'mumbai', 'delhi', 'bangalore', 'bengaluru', 'hyderabad',
+        'chennai', 'kolkata', 'pune', 'dubai', 'sydney', 'melbourne', 'chicago', 'seattle', 'boston',
+        'miami', 'atlanta', 'dallas', 'houston', 'austin', 'denver', 'detroit', 'philadelphia',
+        'minneapolis', 'portland', 'manhattan', 'brooklyn', 'francisco', 'angeles', 'vegas', 'diego', 'jose', 'orleans',
+        'english', 'french', 'spanish', 'german', 'italian', 'portuguese', 'russian', 'japanese', 'korean',
+        'mandarin', 'cantonese', 'hindi', 'tamil', 'telugu', 'punjabi', 'arabic', 'hebrew', 'swedish',
+        'norwegian', 'danish', 'finnish', 'dutch', 'vietnamese', 'canadian', 'american', 'british',
+        'australian', 'indian', 'mexican', 'european', 'asian', 'african',
+        'christmas', 'thanksgiving', 'halloween', 'easter', 'diwali', 'hanukkah', 'ramadan', 'kwanzaa'
+      ]);
+
+      const MONTH_CONTEXT_PREV = new Set(['in', 'during', 'since', 'until', 'before', 'after', 'last', 'next', 'early', 'late', 'mid', 'by', 'every']);
+      const ID_NOUN_PREV = new Set(['the', 'a', 'an', 'my', 'your', 'his', 'her', 'our', 'their', 'this', 'that', 'each', 'every', 'any', 'no', 'valid', 'invalid', 'unique', 'new', 'old', 'same', 'wrong', 'user', 'account', 'order', 'student', 'employee', 'member', 'session', 'request', 'transaction', 'payment', 'client', 'device', 'bundle', 'app', 'apple', 'face', 'touch', 'caller', 'photo', 'government', 'state', 'national', 'tax', 'voter', 'driver', 'team', 'project', 'org', 'workspace', 'chat', 'message', 'thread', 'post', 'comment', 'item', 'product', 'sku', 'ticket', 'issue', 'case', 'job', 'task', 'run', 'build', 'commit', 'file', 'doc', 'document', 'record', 'row', 'node', 'object', 'entity', 'key', 'by', 'with', 'for', 'of', 'on', 'from', 'to', 'in', 'into', 'as', 'per', 'via', 'process', 'group', 'channel', 'customer', 'merchant', 'invoice', 'tracking', 'booking']);
+      const ILL_ADJ_PREV = new Set(['am', 'is', 'are', 'was', 'were', 'be', 'been', 'being', 'feel', 'feels', 'feeling', 'felt', 'get', 'gets', 'getting', 'got', 'fall', 'fell', 'look', 'looks', 'looking', 'seem', 'seems', 'became', 'become', 'very', 'quite', 'too', 'so', 'really', 'seriously', 'terminally', 'critically', 'mentally', 'physically', 'chronically', 'gravely', 'severely', 'suddenly', 'slightly', 'mildly', 'an', 'the', 'my', 'his', 'her', 'their', 'no', 'any']);
+      const THIRD_PERSON_LETS_PREV = new Set(['he', 'she', 'it', 'this', 'that', 'which', 'who', 'what', 'one', 'someone', 'somebody', 'everyone', 'everybody', 'anyone', 'anybody', 'nobody', 'nothing', 'everything', 'inline', 'macos', 'ios', 'app', 'tool', 'system', 'engine', 'feature', 'mode', 'option', 'setting', 'button', 'shortcut', 'flag', 'script', 'plugin', 'extension', 'api', 'sdk', 'cli', 'browser', 'editor', 'slack', 'github', 'chrome', 'safari', 'xcode', 'never', 'always', 'also', 'just', 'still', 'only', 'even', 'easily', 'automatically']);
+      const DOMAIN_ROOTS = new Set(['www', 'http', 'https', 'ftp', 'localhost', 'gmail', 'yahoo', 'outlook', 'hotmail', 'icloud', 'protonmail', 'proton', 'github', 'gitlab', 'bitbucket', 'google', 'apple', 'youtube', 'youtu', 'vercel', 'netlify', 'openai', 'anthropic', 'claude', 'amazon', 'microsoft', 'netflix', 'spotify', 'reddit', 'wikipedia', 'slack', 'discord', 'notion', 'linear', 'figma', 'stripe', 'shopify', 'cloudflare', 'dropbox', 'zoom', 'linkedin', 'instagram', 'facebook', 'tiktok', 'twitter', 'substack', 'bmo', 'rbc', 'cibc', 'td', 'scotiabank', 'ibm', 'ford', 'cofactor', 'index', 'main', 'app', 'config', 'package', 'readme', 'docs', 'src', 'assets', 'build', 'dist', 'core', 'gui', 'platform', 'test', 'tests', 'demo', 'style', 'styles', 'script', 'server', 'client', 'utils', 'helper']);
+      const BOUND_PREFIXES = new Set(['co', 're', 'un', 'pre', 'sub', 'non', 'dis', 'mis', 'anti', 'auto', 'semi', 'mini', 'micro', 'macro', 'multi', 'meta', 'mono', 'poly', 'neo', 'omni', 'pseudo', 'ultra', 'hyper', 'inter', 'intra', 'trans', 'de', 'bi', 'tri', 'ex', 'bio', 'geo', 'eco', 'cyber', 'crypto', 'tele', 'thermo', 'hydro', 'aero', 'astro', 'neuro', 'psych', 'techno', 'retro', 'proto']);
+      const CODE_CAMEL_PREFIXES = new Set(['use', 'get', 'set', 'is', 'has', 'on', 'handle', 'fetch', 'load', 'save', 'parse', 'render', 'create', 'update', 'delete', 'init', 'sync', 'async', 'btn', 'nav', 'req', 'res', 'ctx', 'cfg', 'err', 'idx', 'str', 'num', 'val', 'key', 'max', 'min', 'add', 'remove', 'toggle', 'check', 'find', 'build', 'run', 'start', 'stop', 'open', 'close', 'show', 'hide', 'clear', 'reset', 'send', 'read', 'write', 'push', 'pop', 'sort', 'map', 'filter', 'reduce', 'format', 'validate', 'compute', 'resolve', 'apply', 'emit', 'dispatch']);
+      const PROTECTED_ENTITIES = new Set([
+        'cpp', 'hpp', 'tsx', 'jsx', 'yml', 'yaml', 'toml', 'json', 'jsonl', 'dmg', 'pkg', 'icns', 'dylib',
+        'zsh', 'bash', 'npm', 'npx', 'pnpm', 'bun', 'deno', 'pip', 'uv', 'vite', 'eslint', 'prettier',
+        'cmake', 'ninja', 'ctest', 'lldb', 'clang', 'swiftc', 'nvim', 'tmux', 'kubectl', 'docker', 'pytest',
+        'xcode', 'homebrew', 'brew', 'localhost', 'www', 'edu', 'http', 'https', 'typescript', 'javascript',
+        'postgresql', 'sqlite', 'graphql', 'pytorch', 'tensorflow', 'numpy', 'scipy', 'fastapi', 'nextjs', 'nodejs', 'tailwind',
+        'ibm', 'bmo', 'rbc', 'cibc', 'td', 'scotiabank', 'desjardins', 'tangerine', 'wealthsimple', 'questrade',
+        'jpmorgan', 'jpmc', 'citibank', 'goldman', 'fidelity', 'vanguard', 'blackrock', 'schwab', 'amex', 'hsbc',
+        'mastercard', 'paypal', 'venmo', 'zelle', 'interac', 'revolut', 'robinhood', 'coinbase', 'sofi', 'chime',
+        'plaid', 'adyen', 'klarna', 'cofactor', 'ford', 'nvidia', 'nvda', 'aapl', 'msft', 'goog', 'googl', 'amzn',
+        'tsla', 'pltr', 'amd', 'intel', 'qualcomm', 'broadcom', 'tsmc', 'asml', 'openai', 'anthropic', 'deepmind',
+        'claude', 'gemini', 'perplexity', 'mistral', 'cohere', 'huggingface', 'databricks', 'snowflake', 'palantir',
+        'cloudflare', 'vercel', 'netlify', 'supabase', 'neon', 'upstash', 'planetscale', 'mongodb', 'redis',
+        'datadog', 'sentry', 'posthog', 'twilio', 'sendgrid', 'resend', 'stripe', 'shopify', 'instacart', 'doordash',
+        'uber', 'lyft', 'airbnb', 'figma', 'framer', 'webflow', 'canva', 'miro', 'notion', 'obsidian', 'linear',
+        'jira', 'confluence', 'atlassian', 'asana', 'trello', 'clickup', 'airtable', 'slack', 'discord', 'telegram',
+        'whatsapp', 'zoom', 'loom', 'calendly', 'docusign', 'hubspot', 'salesforce', 'zendesk', 'intercom',
+        'mailchimp', 'workday', 'servicenow', 'sap', 'oracle', 'cisco', 'vmware', 'redhat', 'jetbrains', 'github',
+        'gitlab', 'bitbucket', 'replit', 'cursor', 'windsurf', 'lovable', 'antigravity', 'swiftui', 'icloud',
+        'imessage', 'facetime', 'airdrop', 'airplay', 'carplay', 'homekit', 'siri', 'macbook', 'imac', 'airpods',
+        'homepod', 'visionpro', 'macos', 'ios', 'ipados', 'watchos', 'tvos', 'visionos', 'ipad', 'iphone', 'gmail',
+        'gdocs', 'gsheets', 'gslides', 'gdrive', 'gcal', 'youtube', 'youtu', 'chromebook', 'android', 'pixel',
+        'waymo', 'fitbit', 'linkedin', 'onedrive', 'sharepoint', 'powerpoint', 'onenote', 'outlook', 'hotmail',
+        'protonmail', 'azure', 'xbox', 'minecraft', 'chatgpt', 'copilot', 'grok', 'xai', 'tiktok', 'instagram',
+        'facebook', 'snapchat', 'pinterest', 'reddit', 'substack', 'patreon', 'twitch', 'spotify', 'soundcloud',
+        'netflix', 'hulu', 'disney', 'peacock', 'paramount', 'crunchyroll', 'steam', 'playstation', 'nintendo',
+        'roblox', 'epicgames', 'ebay', 'toyota', 'honda', 'nissan', 'subaru', 'mazda', 'lexus', 'acura', 'infiniti',
+        'hyundai', 'kia', 'volkswagen', 'porsche', 'audi', 'bmw', 'mercedes', 'ferrari', 'lamborghini', 'mclaren',
+        'volvo', 'polestar', 'rivian', 'lucid', 'tesla', 'spacex', 'starlink', 'boeing', 'airbus', 'costco',
+        'walmart', 'loblaws', 'sobeys', 'ikea', 'sephora', 'lululemon', 'aritzia', 'uniqlo', 'zara', 'patagonia',
+        'arcteryx', 'nike', 'adidas', 'starbucks', 'chipotle', 'chickfila', 'mcdonalds', 'timhortons', 'rogers',
+        'telus', 'fido', 'koodo', 'verizon', 'tmobile', 'comcast', 'xfinity', 'fedex', 'ups', 'dhl', 'usps',
+        'deloitte', 'mckinsey', 'bain', 'bcg', 'accenture', 'kpmg', 'pwc', 'pfizer', 'moderna', 'novartis',
+        'wfh', 'ooo', 'pto', 'eod', 'eow', 'eom', 'eoy', 'eta', 'fyi', 'asap', 'tbd', 'tba', 'rsvp', 'bcc', 'fwd',
+        'mgmt', 'dept', 'govt', 'intl', 'corp', 'llc', 'swe', 'sde', 'mle', 'kpi', 'okr', 'roi', 'arr', 'mrr',
+        'saas', 'gtm', 'mvp', 'prd', 'rfc', 'sla', 'nda', 'ytd', 'mtd', 'qtd', 'yoy', 'etf', 'ipo', 'rrsp', 'tfsa',
+        'fhsa', 'cra', 'irs', 'pls', 'plz', 'thx', 'tysm', 'lmk', 'hmu', 'btw', 'imo', 'imho', 'afaik', 'iirc',
+        'tldr', 'fwiw', 'ymmv', 'irl', 'ngl', 'tbh', 'idk', 'idc', 'ikr', 'nvm', 'omw', 'brb', 'gtg', 'ttyl',
+        'wyd', 'wya', 'smh', 'fomo', 'yolo', 'pov', 'dms', 'pfp', 'nocap', 'lowkey', 'highkey', 'bruh', 'gng',
+        'sus', 'ggs', 'glhf', 'afk', 'npc', 'wdym', 'iykyk', 'lgtm', 'ptal', 'wip', 'vs', 'approx', 'avg', 'prof',
+        'gpa', 'stem', 'mba', 'phd', 'coop', 'midterm', 'pset', 'uoft', 'ubc', 'sfu', 'mcgill', 'mcmaster', 'ucla', 'nyu',
+        'worktree', 'codebase', 'monorepo', 'autosave', 'autofill', 'autocorrect', 'hotfix', 'lockfile', 'logfile',
+        'runbook', 'playbook', 'standup', 'roadmap', 'timeline', 'checklist', 'wireframe', 'onboarding', 'upvote',
+        'downvote', 'repost', 'unfollow', 'livestream', 'podcast', 'webinar', 'paywall', 'burnout', 'mindset',
+        'coworker', 'roommate', 'classmate', 'teammate', 'biweekly', 'preprint', 'precompute', 'dataloader',
+        'tokenizer', 'quantized', 'finetune', 'embeddings', 'reranker', 'subagent', 'guardrail', 'telemetry',
+        'subtask', 'backfill', 'keyframe', 'username', 'filename', 'hostname', 'pathname', 'timestamp', 'timezone',
+        'stylesheet', 'spreadsheet', 'screenshot', 'workflow', 'workload', 'workspace', 'dataset', 'metadata',
+        'middleware', 'firmware', 'malware', 'benchmark', 'dropdown', 'tooltip', 'sidebar', 'navbar', 'toolbar',
+        'trackpad', 'keystroke', 'hotkey', 'clipboard', 'sandbox', 'startup', 'rollout', 'timeout', 'checkout',
+        'fallback', 'rollback', 'callback', 'feedback', 'walkthrough', 'throughput', 'passthrough', 'overfit',
+        'lakshman', 'lakshmanan', 'priya', 'arjun', 'rohan', 'ananya', 'aarav', 'karan', 'nikhil', 'shreya',
+        'kabir', 'vikram', 'aditya', 'ishaan', 'diya', 'riya', 'tanvi', 'vansh', 'siddharth', 'devika', 'meera',
+        'sneha', 'pooja', 'rahul', 'rohit', 'amit', 'ankit', 'varun', 'pranav', 'kavin', 'ayush', 'dhruv',
+        'saanvi', 'kavya', 'nisha', 'neha', 'aisha', 'zoya', 'sanya', 'tanya', 'divya', 'surya', 'karthik',
+        'ramanathan', 'subramanian', 'srinivas', 'yuki', 'haruki', 'sora', 'satoshi', 'kenji', 'akira', 'minjun',
+        'jiwon', 'fatima', 'omar', 'zain', 'layla', 'tariq', 'tarek', 'amir', 'nadia', 'mateo', 'aiden', 'chloe',
+        'liam', 'noah', 'zoe', 'maya', 'lukas', 'soren', 'freya', 'astrid', 'chiara', 'matteo', 'alejandro',
+        'camila', 'valeria', 'thiago', 'niamh', 'siobhan', 'callum', 'declan', 'dante', 'elias', 'gideon', 'idris',
+        'kira', 'mira', 'nico', 'petra', 'quinn', 'tessa', 'vera', 'wren', 'xander', 'yara', 'kaelen'
+      ]);
+
+      function shouldAutoCapitalizeProperNoun(lowerWord, cleanPrev) {
+        if (ALWAYS_CAP_PROPER_NOUNS.has(lowerWord)) return true;
+        if (lowerWord === 'jersey' && cleanPrev === 'new') return true;
+        if (lowerWord === 'island' && (cleanPrev === 'rhode' || cleanPrev === 'edward')) return true;
+        if (lowerWord === 'edward' && cleanPrev === 'prince') return true;
+        if (lowerWord === 'zealand' && cleanPrev === 'new') return true;
+        if (lowerWord === 'may' || lowerWord === 'march') {
+          if (MONTH_CONTEXT_PREV.has(cleanPrev)) return true;
+          if (lowerWord === 'march' && cleanPrev === 'on') return true;
+          if (/^\d{1,2}$/.test(cleanPrev)) {
+            const n = parseInt(cleanPrev, 10);
+            if (n >= 1 && n <= 31) return true;
+          }
+        }
+        return false;
+      }
+
+      function isCamelCaseCodeIdentifier(typed) {
+        if (typed.length < 3) return false;
+        if (/^[a-z][A-Z]{2,}$/.test(typed)) return true;
+        let humps = 0, firstHump = 0;
+        for (let i = 1; i < typed.length; i++) {
+          if (/[a-z]/.test(typed[i - 1]) && /[A-Z]/.test(typed[i])) {
+            humps++;
+            if (humps === 1) firstHump = i;
+          }
+        }
+        if (humps >= 2) return true;
+        if (humps !== 1) return false;
+        if (/^[A-Z]/.test(typed)) return typed.slice(firstHump) !== 'I';
+        return CODE_CAMEL_PREFIXES.has(typed.slice(0, firstHump));
+      }
+
+      function tryCollapseRepeatedChars(lowerTyped) {
+        if (!/([a-z])\1\1/.test(lowerTyped)) return '';
+        const max2 = lowerTyped.replace(/([a-z])\1{2,}/g, '$1$1');
+        if (max2.length >= 4 && (uni.get(max2) || 0) >= 50000) return max2;
+        const max1 = lowerTyped.replace(/([a-z])\1{2,}/g, '$1');
+        if (max1.length >= 4 && (uni.get(max1) || 0) >= 50000) return max1;
+        return '';
+      }
 
       function dlBounded(s1, s2, maxDist) {
         let len1 = s1.length, len2 = s2.length;
@@ -2919,26 +3124,87 @@ CGEventRef <span class="fn">MacKeyboardHook::eventTapCallback</span>(CGEventTapP
         return out;
       }
 
-      function isProtectedNumericToken(lowerTyped) {
-        if (!lowerTyped || !/^\d/.test(lowerTyped)) return false;
+      function isProtectedNumericToken(typed, lowerTyped) {
+        if (!lowerTyped) return false;
+        if (/^0x[0-9a-f]+$/.test(lowerTyped) || typed[0] === '-' || /[_@#$~\/\\]/.test(typed)) return true;
         if (/^\d+$/.test(lowerTyped)) return true;
-        return /^\d+(st|nd|rd|th|am|pm|h|hr|hrs|m|min|mins|s|sec|secs|ms|us|ns|px|pt|em|rem|vh|vw|b|kb|mb|gb|tb|hz|khz|mhz|ghz|x|d|k|mm|cm|km|in|ft|yd|mi|mg|g|kg|oz|lb|lbs|ml|l|mph|kph|fps)$/.test(lowerTyped);
+        if (/^\d+(st|nd|rd|th|am|pm|h|hr|hrs|m|min|mins|s|sec|secs|ms|us|ns|px|pt|em|rem|vh|vw|b|kb|mb|gb|tb|hz|khz|mhz|ghz|x|d|k|g|p|fa|mm|cm|km|in|ft|yd|mi|mg|kg|oz|lb|lbs|ml|l|mph|kph|fps)$/.test(lowerTyped)) return true;
+        if (/[a-z]/.test(lowerTyped) && /\d/.test(lowerTyped)) {
+          if (/\d[a-z]/.test(lowerTyped)) return true;
+          if (lowerTyped.length <= 4 || /\d{2,}$/.test(lowerTyped)) return true;
+          const pfx = lowerTyped.replace(/\d+$/, '');
+          if (/^(gpt|llama|claude|gemini|qwen|phi|gemma|mistral|http|oauth|node|utf|sha|win|arm|ios|macos|swift|python|react|vue|next|vite|cuda|mlx|room|step|part|tier|level|stage|phase|item|page|line|port|test|user|team|unit|week|day|year|chap|fig|box|slot|core|gen|ver|plan|term|round|track|slide|deck)$/.test(pfx)) return true;
+        }
+        return false;
       }
 
-      function evaluateWord(typed, isSentenceStart = false, prevWord = '', maxEditDistance = 2, sentenceCorrectionEnabled = true) {
+      function evaluateWord(typed, isSentenceStart = false, prevWord = '', maxEditDistance = 2, sentenceCorrectionEnabled = true, delim = ' ', depth = 0) {
         const result = { didCorrect: false, corrected: typed, editDistance: 0 };
-        if (!typed || typed.length > 24) return result;
+        if (!typed || typed.length > 32) return result;
 
         const lowerTyped = typed.toLowerCase();
-        if (isProtectedNumericToken(lowerTyped)) return result;
         if (suppressed.has(lowerTyped)) return result;
+        if (isProtectedNumericToken(typed, lowerTyped)) return result;
+        if ((delim === '.' || delim === '/' || delim === ':') && DOMAIN_ROOTS.has(lowerTyped)) return result;
+        if (PROTECTED_ENTITIES.has(lowerTyped)) return result;
 
         const cleanPrev = (prevWord || '').replace(/[^a-zA-Z0-9']/g, '').toLowerCase();
 
+        // Possessive 's handling
+        if (depth === 0 && typed.length >= 4 && /['’][sS]$/.test(typed) && !Object.prototype.hasOwnProperty.call(COMMON_EXPANSIONS, lowerTyped)) {
+          const base = typed.slice(0, -2);
+          const suffix = typed.slice(-2);
+          const baseRes = evaluateWord(base, isSentenceStart, prevWord, maxEditDistance, sentenceCorrectionEnabled, delim, 1);
+          if (baseRes.didCorrect) {
+            result.didCorrect = true;
+            result.corrected = baseRes.corrected + suffix;
+            result.editDistance = baseRes.editDistance;
+          }
+          return result;
+        }
+
+        // Hyphenated compound handling
+        if (depth === 0 && typed.includes('-') && typed[0] !== '-' && typed[typed.length - 1] !== '-') {
+          const parts = typed.split('-');
+          if (parts.length >= 2 && parts.length <= 4 && parts.every(Boolean)) {
+            let changed = false;
+            const rebuilt = parts.map((seg, idx) => {
+              const ls = seg.toLowerCase();
+              if (ls.length === 1 || /^\d+$/.test(ls) || BOUND_PREFIXES.has(ls) || /^(op|in|on|up|out|off|by|to|of|at|as|no|so|bit|end|mid|all|pro|self)$/.test(ls)) {
+                if (idx === 0 && sentenceCorrectionEnabled && isSentenceStart && /^[a-z]/.test(seg)) {
+                  changed = true;
+                  return seg[0].toUpperCase() + seg.slice(1);
+                }
+                return seg;
+              }
+              const sr = evaluateWord(seg, idx === 0 && isSentenceStart, idx === 0 ? prevWord : parts[idx - 1], maxEditDistance, sentenceCorrectionEnabled, '-', 1);
+              if (sr.didCorrect && !sr.corrected.includes(' ')) {
+                changed = true;
+                return sr.corrected;
+              }
+              return seg;
+            }).join('-');
+            if (changed && rebuilt !== typed) {
+              result.didCorrect = true;
+              result.corrected = rebuilt;
+              result.editDistance = 1;
+            }
+            return result;
+          }
+        }
+
+        if (typed.length > 24) return result;
+
         if (Object.prototype.hasOwnProperty.call(COMMON_EXPANSIONS, lowerTyped)) {
-          if (lowerTyped === 'og' && isAllUpper(typed)) return result;
+          if ((lowerTyped === 'og' || lowerTyped === 'ot' || lowerTyped === 'id' || lowerTyped === 'im' || lowerTyped === 'ill') && isAllUpper(typed)) return result;
+          if (lowerTyped === 'i' && delim === '.' && !isSentenceStart && !['and', 'or', 'than', 'as', 'but'].includes(cleanPrev)) return result;
+          if (lowerTyped === 'id' && ID_NOUN_PREV.has(cleanPrev)) return result;
+          if (lowerTyped === 'ill' && ILL_ADJ_PREV.has(cleanPrev)) return result;
+          if (lowerTyped === 'lets' && THIRD_PERSON_LETS_PREV.has(cleanPrev)) return result;
           let exp = COMMON_EXPANSIONS[lowerTyped];
-          if ((sentenceCorrectionEnabled && isSentenceStart) || isCapitalized(typed)) {
+          if (isAllUpper(typed) && !exp.includes(' ') && !['i', 'im', 'ive', 'id', 'ill', "i'm", "i've", "i'd", "i'll"].includes(lowerTyped)) {
+            exp = exp.toUpperCase();
+          } else if ((sentenceCorrectionEnabled && isSentenceStart) || isCapitalized(typed) || isStickyShift(typed)) {
             if (exp.length > 0) exp = exp[0].toUpperCase() + exp.slice(1);
           }
           if (exp !== typed) {
@@ -2950,7 +3216,14 @@ CGEventRef <span class="fn">MacKeyboardHook::eventTapCallback</span>(CGEventTapP
         }
 
         if (uni.has(lowerTyped)) {
-          if (sentenceCorrectionEnabled && isSentenceStart && /^[a-z]/.test(typed)) {
+          if (isInvertedCapsLock(typed, lowerTyped) || isStickyShift(typed) || isStickyShift3(typed, lowerTyped)) {
+            result.didCorrect = true;
+            result.corrected = lowerTyped[0].toUpperCase() + lowerTyped.slice(1);
+            result.editDistance = 1;
+            return result;
+          }
+          if (sentenceCorrectionEnabled && !isAllUpper(typed) && /^[a-z]/.test(typed) &&
+              (isSentenceStart || shouldAutoCapitalizeProperNoun(lowerTyped, cleanPrev))) {
             result.didCorrect = true;
             result.corrected = typed[0].toUpperCase() + typed.slice(1);
             result.editDistance = 0;
@@ -2967,8 +3240,24 @@ CGEventRef <span class="fn">MacKeyboardHook::eventTapCallback</span>(CGEventTapP
           return result;
         }
 
+        if (isAllUpper(typed) && typed.length <= 6) return result;
+
+        const collapsed = tryCollapseRepeatedChars(lowerTyped);
+        if (collapsed) {
+          result.didCorrect = true;
+          result.corrected = applyCasing(collapsed, typed);
+          if (sentenceCorrectionEnabled && (isSentenceStart || (!isAllUpper(typed) && shouldAutoCapitalizeProperNoun(collapsed, cleanPrev)))) {
+            result.corrected = result.corrected[0].toUpperCase() + result.corrected.slice(1);
+          }
+          result.editDistance = 1;
+          return result;
+        }
+
+        if (isCamelCaseCodeIdentifier(typed)) return result;
+
         const isAllAlpha = /^[a-z]+$/.test(lowerTyped);
-        const effectiveMaxDist = typed.length <= 4 ? Math.min(1, maxEditDistance) : maxEditDistance;
+        const isMidSentenceTitleCase = !isSentenceStart && isSingleTitleCase(typed);
+        const effectiveMaxDist = (typed.length <= 4 || isMidSentenceTitleCase) ? Math.min(1, maxEditDistance) : maxEditDistance;
         const suggestions = lookup(lowerTyped, effectiveMaxDist);
 
         let best = null;
@@ -2977,7 +3266,8 @@ CGEventRef <span class="fn">MacKeyboardHook::eventTapCallback</span>(CGEventTapP
         for (let idx = 0; idx < suggestions.length; idx++) {
           const s = suggestions[idx];
           if (s.distance === 0) {
-            if (sentenceCorrectionEnabled && isSentenceStart && /^[a-z]/.test(typed)) {
+            if (sentenceCorrectionEnabled && !isAllUpper(typed) && /^[a-z]/.test(typed) &&
+                (isSentenceStart || shouldAutoCapitalizeProperNoun(lowerTyped, cleanPrev))) {
               result.didCorrect = true;
               result.corrected = typed[0].toUpperCase() + typed.slice(1);
               result.editDistance = 0;
@@ -2990,6 +3280,11 @@ CGEventRef <span class="fn">MacKeyboardHook::eventTapCallback</span>(CGEventTapP
           if (s.count <= 0) continue;
 
           const logCount = LOG10(s.count);
+          if (isMidSentenceTitleCase) {
+            const isTransp = isAdjacentTransposition(lowerTyped, s.term);
+            const isProper = shouldAutoCapitalizeProperNoun(s.term, cleanPrev);
+            if (!((isTransp && logCount >= 6.5) || (isProper && logCount >= 6.0) || logCount >= 8.2)) continue;
+          }
           const minRequiredLogCount = s.distance === 1 ? 4.0 : 4.8;
           if (logCount < minRequiredLogCount) continue;
 
@@ -3050,6 +3345,7 @@ CGEventRef <span class="fn">MacKeyboardHook::eventTapCallback</span>(CGEventTapP
             if (w2 === 'og') w2 = 'of';
 
             const isCamelAtSplit = hasCamelCase && split === camelCaseSplit;
+            if (!isCamelAtSplit && BOUND_PREFIXES.has(w1)) continue;
 
             if (uni.has(w1) && uni.has(w2)) {
               const c1 = uni.get(w1);
@@ -3060,6 +3356,7 @@ CGEventRef <span class="fn">MacKeyboardHook::eventTapCallback</span>(CGEventTapP
               if (w2.length >= 2 && c2 < 10000) continue;
               if (w1.length === 1 && !isCamelAtSplit && biFreq < 100000) continue;
               if (w2.length === 1 && !isCamelAtSplit && biFreq < 100000) continue;
+              if (isMidSentenceTitleCase && !isCamelAtSplit && biFreq < 500000) continue;
 
               let splitScore = LOG10(c1) + LOG10(c2);
               if (biFreq > 0) splitScore += LOG10(biFreq) * 1.5;
@@ -3073,7 +3370,7 @@ CGEventRef <span class="fn">MacKeyboardHook::eventTapCallback</span>(CGEventTapP
                 bestSplitBiFreq = biFreq;
                 bestSplitIsCamel = isCamelAtSplit;
               }
-            } else if (!best && maxEditDistance >= 2 && w1.length >= 3 && w2.length >= 3 && uni.has(w1)) {
+            } else if (!best && !isMidSentenceTitleCase && maxEditDistance >= 2 && w1.length >= 3 && w2.length >= 3 && uni.has(w1)) {
               const c1 = uni.get(w1);
               if (c1 >= 10000) {
                 const s2List = lookup(w2, 1);
@@ -3112,6 +3409,8 @@ CGEventRef <span class="fn">MacKeyboardHook::eventTapCallback</span>(CGEventTapP
               preferSplit = true;
             } else if (bestSplitBiFreq >= 500000 && bestSplitScore >= 20.0 && bestSplitW1.length >= 2) {
               preferSplit = true;
+            } else if (bestSplitW1 === 'i' && best.term === bestSplitW2 && bestSplitBiFreq >= 500000) {
+              preferSplit = true;
             }
           }
         }
@@ -3123,7 +3422,7 @@ CGEventRef <span class="fn">MacKeyboardHook::eventTapCallback</span>(CGEventTapP
           let c2 = bestSplitW2;
           if (c1 === 'i') c1 = 'I';
           else if (isAllUpper(typed)) c1 = c1.toUpperCase();
-          else if ((sentenceCorrectionEnabled && isSentenceStart) || isCapitalized(typed)) {
+          else if ((sentenceCorrectionEnabled && (isSentenceStart || shouldAutoCapitalizeProperNoun(c1, cleanPrev))) || isCapitalized(typed) || isStickyShift(typed)) {
             if (c1) c1 = c1[0].toUpperCase() + c1.slice(1);
           }
 
@@ -3133,6 +3432,9 @@ CGEventRef <span class="fn">MacKeyboardHook::eventTapCallback</span>(CGEventTapP
           else if (c2 === 'id') c2 = "I'd";
           else if (c2 === 'ill') c2 = "I'll";
           else if (isAllUpper(typed)) c2 = c2.toUpperCase();
+          else if (sentenceCorrectionEnabled && shouldAutoCapitalizeProperNoun(c2, c1.toLowerCase())) {
+            if (c2) c2 = c2[0].toUpperCase() + c2.slice(1);
+          }
 
           result.corrected = c1 + ' ' + c2;
           return result;
@@ -3141,7 +3443,8 @@ CGEventRef <span class="fn">MacKeyboardHook::eventTapCallback</span>(CGEventTapP
         if (best) {
           result.didCorrect = true;
           result.corrected = applyCasing(best.term, typed);
-          if (sentenceCorrectionEnabled && isSentenceStart && result.corrected.length > 0) {
+          if (sentenceCorrectionEnabled && result.corrected.length > 0 &&
+              (isSentenceStart || (!isAllUpper(typed) && shouldAutoCapitalizeProperNoun(best.term, cleanPrev)))) {
             result.corrected = result.corrected[0].toUpperCase() + result.corrected.slice(1);
           }
           result.editDistance = best.distance;
@@ -3528,6 +3831,23 @@ CGEventRef <span class="fn">MacKeyboardHook::eventTapCallback</span>(CGEventTapP
 
       const DELIMITERS = new Set([' ', '.', ',', '!', '?', ';', ':']);
 
+      const NON_TERMINAL_ABBREVS = new Set(['eg', 'ie', 'vs', 'etc', 'approx', 'est', 'fig', 'figs', 'no', 'nos', 'vol', 'pp', 'ed', 'al', 'inc', 'ltd', 'llc', 'corp', 'dept', 'govt', 'min', 'max', 'avg', 'tel', 'ext', 'ref', 'jan', 'feb', 'mar', 'apr', 'jun', 'jul', 'aug', 'sep', 'sept', 'oct', 'nov', 'dec', 'mon', 'tue', 'tues', 'wed', 'thu', 'thur', 'thurs', 'fri', 'sat', 'sun', 'dr', 'mr', 'mrs', 'ms', 'prof', 'sr', 'jr', 'st', 'ave', 'blvd', 'rd', 'ln', 'apt', 'ste', 'www', 'http', 'https', 'ftp']);
+
+      function isSentenceStartContext(tb) {
+        if (tb.trim() === '' || /\n[ \t]*["'(\[\{]?$/.test(tb)) return true;
+        // Require at least one space after '.', '!', or '?' (never capitalize "gmail.com" or "index.html")
+        if (!/[.!?]["')\]]*\s+["'(\[\{]?$/.test(tb)) return false;
+        // Skip ellipses ("wait... what")
+        if (/\.\.\.["')\]]*\s+["'(\[\{]?$/.test(tb)) return false;
+        // Skip non-terminal abbreviations ("e.g. ", "i.e. ", "vs. ", "etc. ", single letter "J. ")
+        const abbrevMatch = tb.match(/([A-Za-z]+)\.\s+["'(\[\{]?$/);
+        if (abbrevMatch) {
+          const tok = abbrevMatch[1].toLowerCase();
+          if (tok.length === 1 || NON_TERMINAL_ABBREVS.has(tok)) return false;
+        }
+        return true;
+      }
+
       function runAutocorrect(delim, delimiterAlreadyInserted) {
         if (!engineReady) return false;
         if (demoInput.selectionStart !== demoInput.selectionEnd) return false;
@@ -3535,16 +3855,18 @@ CGEventRef <span class="fn">MacKeyboardHook::eventTapCallback</span>(CGEventTapP
         const cursor = demoInput.selectionStart;
         let core = val.substring(0, cursor);
         if (delimiterAlreadyInserted) core = core.slice(0, -delim.length);
-        const m = core.match(/([A-Za-z0-9']+)$/);
+        const m = core.match(/([A-Za-z0-9'’-]+)$/);
         if (!m) return false;
         const raw = m[1];
         const wordStart = core.length - raw.length;
         const tb = core.slice(0, wordStart);
-        const sentenceStart = tb.trim() === '' || /[.!?]["')\]]*\s*$/.test(tb) || /\n\s*$/.test(tb);
+        // Never autocorrect or capitalize tokens attached to '.', '/', '\', '@', ':', '#', '$', '~', '_' (e.g. gmail.com)
+        if (/[./\\@:#$~_]$/.test(tb)) return false;
+        const sentenceStart = isSentenceStartContext(tb);
         const prevWord = prevWordOf(tb);
 
         const t0 = performance.now();
-        const res = evaluateWord(raw, sentenceStart, prevWord, 2, true);
+        const res = evaluateWord(raw, sentenceStart, prevWord, 2, true, delim);
         const ms = performance.now() - t0;
         if (!res.didCorrect || res.corrected === raw) return false;
 
