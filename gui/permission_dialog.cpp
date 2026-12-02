@@ -321,13 +321,13 @@ PermissionDialog::PermissionDialog(QWidget* parent, int initialSlide) : QDialog(
     setWindowFlags((windowFlags() & ~Qt::WindowContextHelpButtonHint) | Qt::FramelessWindowHint);
     setAttribute(Qt::WA_TranslucentBackground);
 
-    isDarkMode_ = true;
+    isDarkMode_ = false;
     {
         std::lock_guard<std::mutex> lock(configMutex);
         if (sharedConfig.appTheme == 1) {
-            isDarkMode_ = false; // Forced Light
+            isDarkMode_ = false; // Light (default)
         } else if (sharedConfig.appTheme == 2) {
-            isDarkMode_ = true;  // Forced Dark
+            isDarkMode_ = true;  // Dark
         } else {
 #if defined(__APPLE__) && !defined(BUILD_WINDOWS_PLATFORM)
             isDarkMode_ = isSystemInDarkMode();

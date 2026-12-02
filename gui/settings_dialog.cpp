@@ -14,21 +14,69 @@
 #include <QHBoxLayout>
 #include <QFrame>
 #include <QScrollArea>
+#include <QAbstractItemView>
 #include <QPainter>
 #include <QPainterPath>
 #include <QMouseEvent>
 #include <QDesktopServices>
 #include <QUrl>
 #include <QDateTime>
+#include <QFileDialog>
+#include <QFileIconProvider>
+#include <QFileInfo>
+#include <QRegularExpression>
+#include <QSignalBlocker>
+#include <QStyleOptionComboBox>
+#include <QDir>
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
+#include <unordered_set>
+
+static bool isAncestorDarkTheme(const QWidget* w) {
+    for (const QWidget* cur = w; cur; cur = cur->parentWidget()) {
+        if (auto* dlg = qobject_cast<const SettingsDialog*>(cur)) {
+            return dlg->isDarkTheme();
+        }
+    }
+    return false;
+}
+
+static std::string toLowerStd(const std::string& s) {
+    std::string out = s;
+    std::transform(out.begin(), out.end(), out.begin(), [](unsigned char c) {
+        return static_cast<char>(std::tolower(c));
+    });
+    return out;
+}
+
+static bool containsCaseInsensitive(const std::vector<std::string>& list, const std::string& needle) {
+    std::string lowerNeedle = toLowerStd(needle);
+    for (const auto& item : list) {
+        if (toLowerStd(item) == lowerNeedle) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void setEntryInList(std::vector<std::string>& list, const std::string& value, bool present) {
+    std::string lowerVal = toLowerStd(value);
+    auto it = std::remove_if(list.begin(), list.end(), [&](const std::string& s) {
+        return toLowerStd(s) == lowerVal;
+    });
+    list.erase(it, list.end());
+    if (present && !value.empty()) {
+        list.push_back(value);
+    }
+}
 
 // ============================================================================
 // 1. Vector Icon Drawing Helper (100% Native Vector Graphics, NO Emojis)
 // ============================================================================
 static void paintVectorGlyph(QPainter& p, IconType type, const QRectF& r, const QColor& color) {
     p.setRenderHint(QPainter::Antialiasing);
-    p.setPen(QPen(color, 1.8, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    p.setPen(QPen(color, 1.75, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
     p.setBrush(Qt::NoBrush);
 
     const qreal cx = r.center().x();
@@ -225,7 +273,6 @@ static void paintVectorGlyph(QPainter& p, IconType type, const QRectF& r, const 
             break;
         }
         case IconType::GhostText: {
-            // Vertical caret bar on left + fading predicted horizontal lines on right
             p.setPen(QPen(color, 2.0, Qt::SolidLine, Qt::RoundCap));
             p.drawLine(QPointF(cx - sz * 0.36, cy - sz * 0.34), QPointF(cx - sz * 0.36, cy + sz * 0.34));
             p.setPen(QPen(color, 1.8, Qt::SolidLine, Qt::RoundCap));
@@ -238,6 +285,33 @@ static void paintVectorGlyph(QPainter& p, IconType type, const QRectF& r, const 
             break;
         }
     }
+}
+
+QPixmap SettingsDialog::renderInlineLogoPixmap(int size, bool dark) {
+    QPixmap px(size * 2, size * 2);
+    px.fill(Qt::transparent);
+    px.setDevicePixelRatio(2.0);
+
+    QPainter p(&px);
+    p.setRenderHint(QPainter::Antialiasing);
+
+    const qreal s = static_cast<qreal>(size);
+    const qreal radius = s * 0.25;
+    QRectF box(0.6, 0.6, s - 1.2, s - 1.2);
+
+    p.setBrush(dark ? QColor(34, 34, 40) : QColor(20, 21, 27));
+    p.setPen(QPen(dark ? QColor(68, 68, 78) : QColor(42, 44, 52), 0.9));
+    p.drawRoundedRect(box, radius, radius);
+
+    // Signature vertical bar + green baseline square dot
+    p.setPen(Qt::NoPen);
+    p.setBrush(QColor(255, 255, 255));
+    p.drawRoundedRect(QRectF(s * 0.31, s * 0.22, s * 0.10, s * 0.56), s * 0.045, s * 0.045);
+
+    p.setBrush(QColor(34, 197, 94));
+    p.drawRoundedRect(QRectF(s * 0.52, s * 0.57, s * 0.18, s * 0.18), s * 0.05, s * 0.05);
+
+    return px;
 }
 
 QIcon SettingsDialog::renderVectorIcon(IconType type, const QColor& color, int size) {
@@ -264,17 +338,10 @@ QWidget* SettingsDialog::createIconBadge(IconType type) {
             QPainter p(this);
             p.setRenderHint(QPainter::Antialiasing);
 
-            bool isDark = false;
-            for (QWidget* w = parentWidget(); w; w = w->parentWidget()) {
-                if (auto* dlg = qobject_cast<SettingsDialog*>(w)) {
-                    isDark = dlg->isDarkTheme();
-                    break;
-                }
-            }
-
-            QColor bg = isDark ? QColor(32, 32, 36) : QColor(245, 245, 245);
-            QColor border = isDark ? QColor(46, 46, 52) : QColor(229, 229, 229);
-            QColor stroke = isDark ? QColor(244, 244, 245) : QColor(23, 23, 23);
+            const bool isDark = isAncestorDarkTheme(this);
+            QColor bg     = isDark ? QColor(36, 36, 42) : QColor(243, 244, 246);
+            QColor border = isDark ? QColor(52, 52, 60) : QColor(229, 231, 235);
+            QColor stroke = isDark ? QColor(228, 228, 231) : QColor(17, 24, 39);
 
             p.setBrush(bg);
             p.setPen(QPen(border, 1.0));
@@ -290,14 +357,14 @@ QWidget* SettingsDialog::createIconBadge(IconType type) {
 // ============================================================================
 // 2. ToggleSwitch Implementation
 // ============================================================================
-ToggleSwitch::ToggleSwitch(QWidget* parent) : QAbstractButton(parent) {
+ToggleSwitch::ToggleSwitch(QWidget* parent, bool compact) : QAbstractButton(parent), compact_(compact) {
     setCheckable(true);
     setChecked(false);
     setCursor(Qt::PointingHandCursor);
     setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
 
     anim_ = new QPropertyAnimation(this, "offset", this);
-    anim_->setDuration(160);
+    anim_->setDuration(150);
     anim_->setEasingCurve(QEasingCurve::InOutQuad);
 }
 
@@ -320,13 +387,14 @@ void ToggleSwitch::paintEvent(QPaintEvent*) {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
 
-    const int w = 42;
-    const int h = 24;
+    const bool isDark = isAncestorDarkTheme(this);
+    const int w = compact_ ? 36 : 42;
+    const int h = compact_ ? 20 : 24;
+    const int yOff = (height() - h) / 2;
     const int radius = h / 2;
 
-    // Track background
-    QColor trackOff(209, 213, 219);     // #D1D5DB
-    QColor trackOn(34, 197, 94);        // #22C55E Inline signature green
+    QColor trackOff = isDark ? QColor(63, 63, 70) : QColor(209, 213, 219);
+    QColor trackOn(34, 197, 94); // #22C55E Inline signature green
     QColor currentTrack(
         static_cast<int>(trackOff.red()   + offset_ * (trackOn.red()   - trackOff.red())),
         static_cast<int>(trackOff.green() + offset_ * (trackOn.green() - trackOff.green())),
@@ -335,30 +403,215 @@ void ToggleSwitch::paintEvent(QPaintEvent*) {
 
     p.setPen(Qt::NoPen);
     p.setBrush(currentTrack);
-    p.drawRoundedRect(0, 0, w, h, radius, radius);
+    p.drawRoundedRect(0, yOff, w, h, radius, radius);
 
-    // Knob
     const int knobMargin = 2;
     const int knobDiameter = h - (knobMargin * 2);
     const qreal minX = knobMargin;
     const qreal maxX = w - knobDiameter - knobMargin;
     const qreal currentX = minX + offset_ * (maxX - minX);
 
-    // Subtle drop shadow
-    p.setBrush(QColor(0, 0, 0, 24));
-    p.drawEllipse(QPointF(currentX + knobDiameter / 2.0, knobMargin + knobDiameter / 2.0 + 1.0), knobDiameter / 2.0, knobDiameter / 2.0);
+    p.setBrush(QColor(0, 0, 0, isDark ? 48 : 22));
+    p.drawEllipse(QPointF(currentX + knobDiameter / 2.0, yOff + knobMargin + knobDiameter / 2.0 + 0.8),
+                  knobDiameter / 2.0, knobDiameter / 2.0);
 
-    // Knob body
     p.setBrush(Qt::white);
-    p.drawEllipse(QPointF(currentX + knobDiameter / 2.0, knobMargin + knobDiameter / 2.0), knobDiameter / 2.0, knobDiameter / 2.0);
+    p.drawEllipse(QPointF(currentX + knobDiameter / 2.0, yOff + knobMargin + knobDiameter / 2.0),
+                  knobDiameter / 2.0, knobDiameter / 2.0);
 }
 
 // ============================================================================
-// 3. ThemePreviewCard Implementation
+// 3. InlineComboBox Implementation (Custom Chevron + Clean Frameless Popup)
+// ============================================================================
+InlineComboBox::InlineComboBox(QWidget* parent) : QComboBox(parent) {
+    setCursor(Qt::PointingHandCursor);
+    setMinimumHeight(32);
+    if (view()) {
+        view()->setTextElideMode(Qt::ElideNone);
+        view()->setFrameShape(QFrame::NoFrame);
+        view()->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+        view()->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    }
+}
+
+void InlineComboBox::paintEvent(QPaintEvent*) {
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing);
+
+    const bool isDark = isAncestorDarkTheme(this);
+    const bool hovered = underMouse();
+    const bool focused = hasFocus() || (view() && view()->isVisible());
+
+    QColor bg     = isDark ? QColor(24, 24, 28) : QColor(255, 255, 255);
+    QColor border = focused ? QColor(34, 197, 94)
+                  : hovered ? (isDark ? QColor(82, 82, 91) : QColor(180, 186, 196))
+                            : (isDark ? QColor(50, 50, 58) : QColor(214, 219, 226));
+    QColor textCol = isDark ? QColor(244, 244, 245) : QColor(17, 24, 39);
+    QColor chevCol = isDark ? QColor(161, 161, 170) : QColor(107, 114, 128);
+
+    QRectF boxRect = rect().adjusted(1, 1, -1, -1);
+    p.setBrush(bg);
+    p.setPen(QPen(border, focused ? 1.4 : 1.0));
+    p.drawRoundedRect(boxRect, 8, 8);
+
+    // Current item text
+    QFont f = font();
+    f.setPointSize(13);
+    f.setWeight(QFont::Medium);
+    p.setFont(f);
+    p.setPen(textCol);
+
+    QRect textRect = rect().adjusted(11, 0, -28, 0);
+    QFontMetrics fm(f);
+    QString elided = fm.elidedText(currentText(), Qt::ElideRight, textRect.width());
+    p.drawText(textRect, Qt::AlignVCenter | Qt::AlignLeft, elided);
+
+    // Crisp vector downward chevron (replaces Qt CSS box artifact)
+    const qreal cx = width() - 15.0;
+    const qreal cy = height() / 2.0 + 0.5;
+    QPainterPath chevron;
+    chevron.moveTo(cx - 4.0, cy - 2.0);
+    chevron.lineTo(cx,       cy + 2.2);
+    chevron.lineTo(cx + 4.0, cy - 2.0);
+    p.setPen(QPen(chevCol, 1.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    p.setBrush(Qt::NoBrush);
+    p.drawPath(chevron);
+}
+
+void InlineComboBox::showPopup() {
+    const bool isDark = isAncestorDarkTheme(this);
+    if (QAbstractItemView* v = view()) {
+        if (QWidget* container = v->parentWidget()) {
+            container->setWindowFlags(Qt::Popup | Qt::FramelessWindowHint | Qt::NoDropShadowWindowHint);
+            container->setAttribute(Qt::WA_TranslucentBackground, true);
+            container->setStyleSheet("background: transparent; border: none;");
+        }
+        v->setFrameShape(QFrame::NoFrame);
+        v->setStyleSheet(QString(
+            "QAbstractItemView {"
+            "  background-color: %1;"
+            "  border: 1px solid %2;"
+            "  border-radius: 10px;"
+            "  padding: 4px;"
+            "  color: %3;"
+            "  outline: none;"
+            "  font-size: 13px;"
+            "}"
+            "QAbstractItemView::item {"
+            "  min-height: 28px;"
+            "  padding: 4px 10px;"
+            "  border-radius: 6px;"
+            "  color: %3;"
+            "}"
+            "QAbstractItemView::item:hover {"
+            "  background-color: %4;"
+            "  color: %3;"
+            "}"
+            "QAbstractItemView::item:selected {"
+            "  background-color: #16A34A;"
+            "  color: #FFFFFF;"
+            "}"
+        ).arg(
+            isDark ? "#222228" : "#FFFFFF",
+            isDark ? "#383842" : "#D6DBE2",
+            isDark ? "#F4F4F5" : "#111827",
+            isDark ? "#2E2E36" : "#F3F4F6"
+        ));
+    }
+
+    QComboBox::showPopup();
+
+#if defined(__APPLE__) && !defined(BUILD_WINDOWS_PLATFORM)
+    if (view() && view()->window()) {
+        setNativeWindowAppearance(reinterpret_cast<void*>(view()->window()->winId()), isDark);
+    }
+#endif
+}
+
+// ============================================================================
+// 4. InlineFlowLayout Implementation (Responsive Vocabulary Tag Grid)
+// ============================================================================
+InlineFlowLayout::InlineFlowLayout(QWidget* parent, int margin, int hSpacing, int vSpacing)
+    : QLayout(parent), hSpace_(hSpacing), vSpace_(vSpacing) {
+    setContentsMargins(margin, margin, margin, margin);
+}
+
+InlineFlowLayout::~InlineFlowLayout() {
+    while (QLayoutItem* item = takeAt(0)) {
+        delete item;
+    }
+}
+
+void InlineFlowLayout::addItem(QLayoutItem* item) {
+    itemList_.push_back(item);
+}
+
+QLayoutItem* InlineFlowLayout::itemAt(int index) const {
+    if (index < 0 || index >= static_cast<int>(itemList_.size())) return nullptr;
+    return itemList_[static_cast<size_t>(index)];
+}
+
+QLayoutItem* InlineFlowLayout::takeAt(int index) {
+    if (index < 0 || index >= static_cast<int>(itemList_.size())) return nullptr;
+    QLayoutItem* item = itemList_[static_cast<size_t>(index)];
+    itemList_.erase(itemList_.begin() + index);
+    return item;
+}
+
+int InlineFlowLayout::heightForWidth(int width) const {
+    return doLayout(QRect(0, 0, width, 0), true);
+}
+
+void InlineFlowLayout::setGeometry(const QRect& rect) {
+    QLayout::setGeometry(rect);
+    doLayout(rect, false);
+}
+
+QSize InlineFlowLayout::sizeHint() const {
+    return minimumSize();
+}
+
+QSize InlineFlowLayout::minimumSize() const {
+    QSize size;
+    for (const QLayoutItem* item : itemList_) {
+        size = size.expandedTo(item->minimumSize());
+    }
+    const QMargins m = contentsMargins();
+    size += QSize(m.left() + m.right(), m.top() + m.bottom());
+    return size;
+}
+
+int InlineFlowLayout::doLayout(const QRect& rect, bool testOnly) const {
+    const QMargins m = contentsMargins();
+    const QRect effectiveRect = rect.adjusted(m.left(), m.top(), -m.right(), -m.bottom());
+    int x = effectiveRect.x();
+    int y = effectiveRect.y();
+    int lineHeight = 0;
+
+    for (QLayoutItem* item : itemList_) {
+        const QSize hint = item->sizeHint();
+        int nextX = x + hint.width() + hSpace_;
+        if (nextX - hSpace_ > effectiveRect.right() && lineHeight > 0) {
+            x = effectiveRect.x();
+            y = y + lineHeight + vSpace_;
+            nextX = x + hint.width() + hSpace_;
+            lineHeight = 0;
+        }
+        if (!testOnly) {
+            item->setGeometry(QRect(QPoint(x, y), hint));
+        }
+        x = nextX;
+        lineHeight = std::max(lineHeight, hint.height());
+    }
+    return y + lineHeight - rect.y() + m.bottom();
+}
+
+// ============================================================================
+// 5. ThemePreviewCard Implementation
 // ============================================================================
 ThemePreviewCard::ThemePreviewCard(ThemeMode mode, const QString& label, QWidget* parent)
     : QWidget(parent), mode_(mode), label_(label) {
-    setFixedSize(140, 110);
+    setFixedSize(144, 112);
     setCursor(Qt::PointingHandCursor);
 }
 
@@ -380,43 +633,44 @@ void ThemePreviewCard::paintEvent(QPaintEvent*) {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
 
-    // Draw preview box (top 75px)
-    QRect previewRect(4, 4, width() - 8, 72);
+    QRect previewRect(4, 4, width() - 8, 74);
     QPainterPath path;
-    path.addRoundedRect(previewRect, 8, 8);
+    path.addRoundedRect(previewRect, 9, 9);
 
     if (mode_ == ThemeMode::Light) {
-        p.fillPath(path, QColor(243, 244, 246));
-        p.setPen(QColor(229, 231, 235));
+        p.fillPath(path, QColor(245, 246, 248));
+        p.setPen(QColor(226, 229, 235));
         p.drawPath(path);
 
         p.setPen(Qt::NoPen);
-        p.setBrush(QColor(254, 202, 202)); p.drawEllipse(12, 12, 6, 6);
-        p.setBrush(QColor(254, 240, 138)); p.drawEllipse(22, 12, 6, 6);
-        p.setBrush(QColor(187, 247, 208)); p.drawEllipse(32, 12, 6, 6);
+        p.setBrush(QColor(255, 95, 86));  p.drawEllipse(13, 13, 6, 6);
+        p.setBrush(QColor(255, 189, 46)); p.drawEllipse(23, 13, 6, 6);
+        p.setBrush(QColor(39, 201, 63));  p.drawEllipse(33, 13, 6, 6);
 
+        p.setBrush(QColor(255, 255, 255));
+        p.drawRoundedRect(13, 26, 40, 42, 4, 4);
+        p.drawRoundedRect(59, 26, 68, 42, 4, 4);
         p.setBrush(QColor(209, 213, 219));
-        p.drawRoundedRect(12, 26, 40, 6, 3, 3);
-        p.drawRoundedRect(60, 26, 60, 6, 3, 3);
-        p.drawRoundedRect(12, 38, 50, 6, 3, 3);
-        p.drawRoundedRect(70, 38, 50, 6, 3, 3);
+        p.drawRoundedRect(66, 34, 42, 5, 2.5, 2.5);
+        p.drawRoundedRect(66, 44, 52, 5, 2.5, 2.5);
     } else if (mode_ == ThemeMode::Dark) {
-        p.fillPath(path, QColor(24, 24, 27)); // #18181B Zinc-900 slate gray
-        p.setPen(QColor(46, 46, 52));
+        p.fillPath(path, QColor(22, 22, 26));
+        p.setPen(QColor(46, 46, 54));
         p.drawPath(path);
 
         p.setPen(Qt::NoPen);
-        p.setBrush(QColor(239, 68, 68)); p.drawEllipse(12, 12, 6, 6);
-        p.setBrush(QColor(234, 179, 8)); p.drawEllipse(22, 12, 6, 6);
-        p.setBrush(QColor(34, 197, 94)); p.drawEllipse(32, 12, 6, 6);
+        p.setBrush(QColor(239, 68, 68));  p.drawEllipse(13, 13, 6, 6);
+        p.setBrush(QColor(234, 179, 8));  p.drawEllipse(23, 13, 6, 6);
+        p.setBrush(QColor(34, 197, 94));  p.drawEllipse(33, 13, 6, 6);
 
-        p.setBrush(QColor(63, 63, 70));
-        p.drawRoundedRect(12, 26, 40, 6, 3, 3);
-        p.drawRoundedRect(60, 26, 60, 6, 3, 3);
-        p.drawRoundedRect(12, 38, 50, 6, 3, 3);
-        p.drawRoundedRect(70, 38, 50, 6, 3, 3);
-    } else { // System (diagonal split)
-        p.fillPath(path, QColor(243, 244, 246));
+        p.setBrush(QColor(32, 32, 38));
+        p.drawRoundedRect(13, 26, 40, 42, 4, 4);
+        p.drawRoundedRect(59, 26, 68, 42, 4, 4);
+        p.setBrush(QColor(72, 72, 82));
+        p.drawRoundedRect(66, 34, 42, 5, 2.5, 2.5);
+        p.drawRoundedRect(66, 44, 52, 5, 2.5, 2.5);
+    } else {
+        p.fillPath(path, QColor(245, 246, 248));
         p.save();
         p.setClipPath(path);
         QPainterPath darkHalf;
@@ -424,47 +678,43 @@ void ThemePreviewCard::paintEvent(QPaintEvent*) {
         darkHalf.lineTo(previewRect.bottomRight());
         darkHalf.lineTo(previewRect.bottomLeft());
         darkHalf.closeSubpath();
-        p.fillPath(darkHalf, QColor(24, 24, 27));
+        p.fillPath(darkHalf, QColor(22, 22, 26));
         p.restore();
 
-        p.setPen(QColor(229, 231, 235));
+        p.setPen(QColor(209, 213, 219));
         p.drawPath(path);
 
         p.setPen(Qt::NoPen);
-        p.setBrush(QColor(239, 68, 68)); p.drawEllipse(12, 12, 6, 6);
-        p.setBrush(QColor(234, 179, 8)); p.drawEllipse(22, 12, 6, 6);
-        p.setBrush(QColor(34, 197, 94)); p.drawEllipse(32, 12, 6, 6);
+        p.setBrush(QColor(239, 68, 68)); p.drawEllipse(13, 13, 6, 6);
+        p.setBrush(QColor(234, 179, 8)); p.drawEllipse(23, 13, 6, 6);
+        p.setBrush(QColor(34, 197, 94)); p.drawEllipse(33, 13, 6, 6);
     }
 
     if (selected_) {
-        p.setPen(QPen(QColor(34, 197, 94), 2.5));
+        p.setPen(QPen(QColor(34, 197, 94), 2.2));
         p.setBrush(Qt::NoBrush);
-        p.drawRoundedRect(previewRect.adjusted(-1, -1, 1, 1), 9, 9);
+        p.drawRoundedRect(previewRect.adjusted(-1, -1, 1, 1), 10, 10);
     }
 
-    bool isDark = false;
-    for (QWidget* w = parentWidget(); w; w = w->parentWidget()) {
-        if (auto* dlg = qobject_cast<SettingsDialog*>(w)) {
-            isDark = dlg->isDarkTheme();
-            break;
-        }
-    }
-    QColor labelColor = selected_ ? QColor(34, 197, 94) : (isDark ? QColor(229, 231, 235) : QColor(29, 29, 31));
+    const bool isDark = isAncestorDarkTheme(this);
+    QColor labelColor = selected_
+        ? (isDark ? QColor(74, 222, 128) : QColor(22, 163, 74))
+        : (isDark ? QColor(228, 228, 231) : QColor(31, 41, 55));
     p.setPen(labelColor);
     QFont font = p.font();
     font.setPointSize(11);
     font.setWeight(selected_ ? QFont::DemiBold : QFont::Medium);
     p.setFont(font);
-    p.drawText(QRect(0, 84, width(), 22), Qt::AlignCenter, label_);
+    p.drawText(QRect(0, 86, width(), 22), Qt::AlignCenter, label_);
 }
 
 // ============================================================================
-// 4. SettingsDialog Implementation
+// 6. SettingsDialog Implementation
 // ============================================================================
 SettingsDialog::SettingsDialog(QWidget* parent) : QDialog(parent) {
-    setWindowTitle(tr("System Settings"));
-    resize(840, 620);
-    setMinimumSize(760, 540);
+    setWindowTitle(tr("Inline Settings"));
+    resize(880, 640);
+    setMinimumSize(780, 560);
     setWindowFlags(windowFlags() & ~Qt::WindowContextHelpButtonHint);
 
     setupUi();
@@ -473,6 +723,60 @@ SettingsDialog::SettingsDialog(QWidget* parent) : QDialog(parent) {
     refreshTimer_ = new QTimer(this);
     connect(refreshTimer_, &QTimer::timeout, this, &SettingsDialog::refreshPermissions);
     refreshTimer_->start(1500);
+}
+
+void SettingsDialog::showEvent(QShowEvent* event) {
+    QDialog::showEvent(event);
+#if defined(__APPLE__) && !defined(BUILD_WINDOWS_PLATFORM)
+    setNativeWindowAppearance(reinterpret_cast<void*>(winId()), isDarkTheme_);
+#endif
+}
+
+void SettingsDialog::applyStatusBadgeStyle(QLabel* label, BadgeTone tone) {
+    if (!label) return;
+    QString bg;
+    QString fg;
+    switch (tone) {
+        case BadgeTone::Success:
+            bg = isDarkTheme_ ? "#143524" : "#DCFCE7";
+            fg = isDarkTheme_ ? "#86EFAC" : "#166534";
+            break;
+        case BadgeTone::Info:
+            bg = isDarkTheme_ ? "#1B2E4B" : "#DBEAFE";
+            fg = isDarkTheme_ ? "#93C5FD" : "#1E40AF";
+            break;
+        case BadgeTone::Danger:
+            bg = isDarkTheme_ ? "#3F1D20" : "#FEE2E2";
+            fg = isDarkTheme_ ? "#FCA5A5" : "#991B1B";
+            break;
+        case BadgeTone::Neutral:
+        default:
+            bg = isDarkTheme_ ? "#27272D" : "#F3F4F6";
+            fg = isDarkTheme_ ? "#D4D4D8" : "#374151";
+            break;
+    }
+    label->setStyleSheet(QString(
+        "background-color: %1; color: %2; font-size: 11px; font-weight: 600; "
+        "border-radius: 6px; padding: 4px 9px;"
+    ).arg(bg, fg));
+}
+
+void SettingsDialog::refreshDynamicBadgeStyles() {
+    applyStatusBadgeStyle(engineArchBadge_, BadgeTone::Success);
+    applyStatusBadgeStyle(slangProtectedBadge_, BadgeTone::Success);
+    applyStatusBadgeStyle(llmStatusBadge_, llmStatusTone_);
+    applyStatusBadgeStyle(predictorHealthBadge_, llmStatusTone_);
+    applyStatusBadgeStyle(llmLatencyBadge_, BadgeTone::Info);
+    applyStatusBadgeStyle(dictCountBadge_, BadgeTone::Info);
+    if (statusInfoInitialized_) {
+        applyStatusBadgeStyle(engineStatusBadge_, hookRunning_ ? BadgeTone::Success : BadgeTone::Danger);
+    } else {
+        applyStatusBadgeStyle(engineStatusBadge_, BadgeTone::Success);
+    }
+    applyStatusBadgeStyle(axStatusBadge_, axGranted_ ? BadgeTone::Success : BadgeTone::Danger);
+    applyStatusBadgeStyle(imStatusBadge_, imGranted_ ? BadgeTone::Success : BadgeTone::Danger);
+    applyStatusBadgeStyle(vocabCountBadge_, BadgeTone::Neutral);
+    applyStatusBadgeStyle(excludedSummaryBadge_, BadgeTone::Neutral);
 }
 
 void SettingsDialog::applyTheme(ThemePreviewCard::ThemeMode mode) {
@@ -485,43 +789,79 @@ void SettingsDialog::applyTheme(ThemePreviewCard::ThemeMode mode) {
 #endif
     isDarkTheme_ = isDark;
 
-    // designlang flat tokens: clean Apple neutral grayish dark / warm clean light
-    QString mainBg        = isDark ? "#18181B" : "#FFFFFF"; // Zinc-900 slate gray
-    QString sidebarBg     = isDark ? "#121214" : "#FBFBFB";
-    QString sidebarBorder = isDark ? "#27272A" : "#E5E5E5";
-    QString searchBg      = isDark ? "#202024" : "#FFFFFF";
-    QString searchBorder  = isDark ? "#2E2E34" : "#E5E5E5";
-    QString cardBg        = isDark ? "#202024" : "#FFFFFF"; // elevated grayish card
-    QString cardBorder    = isDark ? "#2E2E34" : "#E5E5E5";
-    QString textColor     = isDark ? "#FFFFFF" : "#171717";
-    QString subtextColor  = isDark ? "#A1A1AA" : "#525252"; // Zinc-400
-    QString dividerColor  = isDark ? "#27272A" : "#EAEAEA";
-    QString inputBg       = isDark ? "#18181B" : "#FFFFFF";
-    QString inputBorder   = isDark ? "#2E2E34" : "#E5E5E5";
-    QString btnBg         = isDark ? "#27272A" : "#F5F5F5";
-    QString btnBorder     = isDark ? "#3F3F46" : "#E5E5E5";
-    QString itemHover     = isDark ? "#1F1F23" : "#F5F5F5";
-    QString itemSelected  = isDark ? "#27272A" : "#EAEAEA";
+    if (systemThemeCard_) systemThemeCard_->setSelected(mode == ThemePreviewCard::ThemeMode::System);
+    if (lightThemeCard_)  lightThemeCard_->setSelected(mode == ThemePreviewCard::ThemeMode::Light);
+    if (darkThemeCard_)   darkThemeCard_->setSelected(mode == ThemePreviewCard::ThemeMode::Dark);
+
+#if defined(__APPLE__) && !defined(BUILD_WINDOWS_PLATFORM)
+    if (testAttribute(Qt::WA_WState_Created)) {
+        setNativeWindowAppearance(reinterpret_cast<void*>(winId()), isDark);
+    }
+#endif
+
+    // Refined Apple-inspired neutral palette (crisp depth in Light Mode, balanced charcoal in Dark Mode)
+    const QString mainBg        = isDark ? "#141416" : "#F5F6F8";
+    const QString sidebarBg     = isDark ? "#1B1B1F" : "#EFEFF2";
+    const QString sidebarBorder = isDark ? "#2A2A30" : "#E2E4E9";
+    const QString searchBg      = isDark ? "#24242A" : "#FFFFFF";
+    const QString searchBorder  = isDark ? "#33333C" : "#D9DDE4";
+    const QString cardBg        = isDark ? "#1E1E22" : "#FFFFFF";
+    const QString cardBorder    = isDark ? "#2C2C33" : "#E4E7EC";
+    const QString textColor     = isDark ? "#F4F4F5" : "#111827";
+    const QString subtextColor  = isDark ? "#9CA3AF" : "#5C6470";
+    const QString dividerColor  = isDark ? "#2A2A30" : "#EEF0F4";
+    const QString inputBg       = isDark ? "#161619" : "#FFFFFF";
+    const QString inputBorder   = isDark ? "#33333C" : "#D6DBE2";
+    const QString btnBg         = isDark ? "#26262C" : "#FFFFFF";
+    const QString btnBorder     = isDark ? "#3A3A44" : "#D5D9E0";
+    const QString btnHover      = isDark ? "#303038" : "#F3F4F6";
+    const QString itemHover     = isDark ? "#24242B" : "#E5E7EB";
+    const QString itemSelected  = isDark ? "#2B2B33" : "#FFFFFF";
+    const QString scrollHandle  = isDark ? "rgba(255, 255, 255, 0.22)" : "rgba(17, 24, 39, 0.18)";
+    const QString scrollHover   = isDark ? "rgba(255, 255, 255, 0.36)" : "rgba(17, 24, 39, 0.32)";
+    const QString chipBg        = isDark ? "#25252B" : "#F3F4F6";
+    const QString chipBorder    = isDark ? "#363640" : "#E2E5EB";
+    const QString chipHover     = isDark ? "#2E2E36" : "#EAECEF";
+    const QString tableHeaderBg = isDark ? "#1A1A1F" : "#F9FAFB";
+    const QString pillInactive  = isDark ? "#232329" : "#FFFFFF";
+    const QString pillActiveBg  = isDark ? "#143524" : "#DCFCE7";
+    const QString pillActiveFg  = isDark ? "#86EFAC" : "#166534";
 
     QPalette pal = palette();
     pal.setColor(QPalette::Window, QColor(mainBg));
     pal.setColor(QPalette::WindowText, QColor(textColor));
-    pal.setColor(QPalette::Base, QColor(mainBg));
+    pal.setColor(QPalette::Base, QColor(inputBg));
     pal.setColor(QPalette::AlternateBase, QColor(cardBg));
     pal.setColor(QPalette::Text, QColor(textColor));
     pal.setColor(QPalette::Button, QColor(btnBg));
     pal.setColor(QPalette::ButtonText, QColor(textColor));
+    pal.setColor(QPalette::PlaceholderText, QColor(subtextColor));
     setPalette(pal);
 
-    setStyleSheet(QString(
+    QString qss;
+    qss += QString(
         "SettingsDialog, QStackedWidget#pageStack, QScrollArea#pageScrollArea, QWidget#pageContentWidget, QWidget#pageScrollViewport {"
         "  background-color: %1;"
         "  color: %2;"
-        "  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'SF Pro Text', sans-serif;"
         "}"
         "#sidebarContainer {"
         "  background-color: %3;"
         "  border-right: 1px solid %4;"
+        "}"
+        "#sidebarBrandTitle {"
+        "  font-size: 15px;"
+        "  font-weight: 700;"
+        "  color: %2;"
+        "  letter-spacing: -0.2px;"
+        "}"
+        "#sidebarVersionPill {"
+        "  background-color: %5;"
+        "  border: 1px solid %6;"
+        "  border-radius: 5px;"
+        "  padding: 1px 6px;"
+        "  font-size: 10px;"
+        "  font-weight: 600;"
+        "  color: %7;"
         "}"
         "#searchEdit {"
         "  background-color: %5;"
@@ -532,119 +872,153 @@ void SettingsDialog::applyTheme(ThemePreviewCard::ThemeMode mode) {
         "  color: %2;"
         "}"
         "#searchEdit:focus {"
-        "  border: 1px solid #22C55E;"
+        "  border: 1.5px solid #22C55E;"
         "}"
+    ).arg(mainBg, textColor, sidebarBg, sidebarBorder, searchBg, searchBorder, subtextColor);
+
+    qss += QString(
         "#settingCard {"
-        "  background-color: %7;"
-        "  border: 1px solid %8;"
-        "  border-radius: 14px;"
+        "  background-color: %1;"
+        "  border: 1px solid %2;"
+        "  border-radius: 12px;"
         "}"
         "#settingRowTitle {"
-        "  font-size: 14px;"
+        "  font-size: 13.5px;"
         "  font-weight: 600;"
-        "  color: %2;"
+        "  color: %3;"
         "}"
         "#settingRowSubtitle {"
         "  font-size: 12px;"
         "  font-weight: 400;"
-        "  color: %9;"
+        "  color: %4;"
         "}"
         "#settingRowDivider {"
-        "  background-color: %10;"
+        "  background-color: %5;"
         "  height: 1px;"
         "  border: none;"
         "}"
         "#pageHeader {"
         "  font-size: 22px;"
         "  font-weight: 700;"
-        "  color: %2;"
+        "  color: %3;"
+        "  letter-spacing: -0.3px;"
+        "}"
+        "#pageSubtitle {"
+        "  font-size: 12.5px;"
+        "  font-weight: 400;"
+        "  color: %4;"
         "}"
         "#sectionHeader {"
         "  font-size: 11px;"
         "  font-weight: 700;"
-        "  color: %9;"
-        "  letter-spacing: 0.05em;"
+        "  color: %4;"
+        "  letter-spacing: 0.06em;"
+        "  padding-left: 2px;"
         "}"
+    ).arg(cardBg, cardBorder, textColor, subtextColor, dividerColor);
+
+    qss += QString(
         "QScrollArea {"
         "  border: none;"
+        "  background-color: transparent;"
+        "}"
+        "QScrollArea#pageScrollArea, QScrollArea#pageScrollArea > QWidget, QScrollArea#pageScrollArea > QWidget > QWidget {"
         "  background-color: %1;"
         "}"
-        "QScrollArea > QWidget {"
-        "  background-color: %1;"
+        "QScrollBar:vertical {"
+        "  background: transparent;"
+        "  width: 8px;"
+        "  margin: 4px 2px 4px 2px;"
+        "  border: none;"
         "}"
-        "QScrollArea > QWidget > QWidget {"
-        "  background-color: %1;"
+        "QScrollBar::handle:vertical {"
+        "  background: %2;"
+        "  min-height: 36px;"
+        "  border-radius: 4px;"
+        "  border: none;"
         "}"
+        "QScrollBar::handle:vertical:hover {"
+        "  background: %3;"
+        "}"
+        "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical,"
+        "QScrollBar::up-arrow:vertical, QScrollBar::down-arrow:vertical,"
+        "QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {"
+        "  height: 0px;"
+        "  width: 0px;"
+        "  background: transparent;"
+        "  border: none;"
+        "}"
+        "QScrollBar:horizontal {"
+        "  background: transparent;"
+        "  height: 8px;"
+        "  margin: 2px 4px 2px 4px;"
+        "  border: none;"
+        "}"
+        "QScrollBar::handle:horizontal {"
+        "  background: %2;"
+        "  min-width: 36px;"
+        "  border-radius: 4px;"
+        "  border: none;"
+        "}"
+        "QScrollBar::handle:horizontal:hover {"
+        "  background: %3;"
+        "}"
+        "QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal,"
+        "QScrollBar::left-arrow:horizontal, QScrollBar::right-arrow:horizontal,"
+        "QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {"
+        "  height: 0px;"
+        "  width: 0px;"
+        "  background: transparent;"
+        "  border: none;"
+        "}"
+    ).arg(mainBg, scrollHandle, scrollHover);
+
+    qss += QString(
         "QLineEdit, QPlainTextEdit {"
-        "  background-color: %11;"
-        "  border: 1px solid %12;"
-        "  border-radius: 6px;"
-        "  padding: 6px 10px;"
+        "  background-color: %1;"
+        "  border: 1px solid %2;"
+        "  border-radius: 8px;"
+        "  padding: 7px 11px;"
         "  font-size: 13px;"
-        "  color: %2;"
+        "  color: %3;"
         "}"
         "QLineEdit:focus, QPlainTextEdit:focus {"
-        "  border: 1px solid #22C55E;"
-        "}"
-        "QComboBox {"
-        "  background-color: %11;"
-        "  border: 1px solid %12;"
-        "  border-radius: 6px;"
-        "  padding: 5px 24px 5px 10px;"
-        "  font-size: 13px;"
-        "  color: %2;"
-        "  font-weight: 500;"
-        "}"
-        "QComboBox:hover {"
-        "  border: 1px solid #22C55E;"
-        "}"
-        "QComboBox:focus {"
-        "  border: 1px solid #22C55E;"
-        "}"
-        "QComboBox::drop-down {"
-        "  subcontrol-origin: padding;"
-        "  subcontrol-position: top right;"
-        "  width: 20px;"
-        "  border-left: none;"
-        "}"
-        "QComboBox::down-arrow {"
-        "  border-left: 4px solid transparent;"
-        "  border-right: 4px solid transparent;"
-        "  border-top: 5px solid %9;"
-        "  margin-right: 8px;"
-        "}"
-        "QComboBox QAbstractItemView {"
-        "  background-color: %7;"
-        "  border: 1px solid %8;"
-        "  border-radius: 8px;"
-        "  padding: 4px;"
-        "  color: %2;"
-        "  selection-background-color: #22C55E;"
-        "  selection-color: #FFFFFF;"
-        "  outline: none;"
-        "}"
-        "QComboBox QAbstractItemView::item {"
-        "  min-height: 24px;"
-        "  padding: 4px 10px;"
-        "  border-radius: 5px;"
-        "  color: %2;"
-        "}"
-        "QComboBox QAbstractItemView::item:selected {"
-        "  background-color: #22C55E;"
-        "  color: #FFFFFF;"
+        "  border: 1.5px solid #22C55E;"
         "}"
         "QPushButton {"
-        "  background-color: %13;"
-        "  border: 1px solid %14;"
-        "  border-radius: 6px;"
+        "  background-color: %4;"
+        "  border: 1px solid %5;"
+        "  border-radius: 8px;"
         "  padding: 6px 14px;"
-        "  font-size: 12px;"
+        "  font-size: 12.5px;"
         "  font-weight: 600;"
-        "  color: %2;"
+        "  color: %3;"
         "}"
         "QPushButton:hover {"
-        "  background-color: %15;"
+        "  background-color: %6;"
         "}"
+        "QPushButton#primaryBtn {"
+        "  background-color: #16A34A;"
+        "  border: 1px solid #15803D;"
+        "  color: #FFFFFF;"
+        "}"
+        "QPushButton#primaryBtn:hover {"
+        "  background-color: #15803D;"
+        "}"
+        "QPushButton#subtleLinkBtn {"
+        "  background-color: transparent;"
+        "  border: none;"
+        "  color: %7;"
+        "  font-size: 12px;"
+        "  font-weight: 600;"
+        "  padding: 4px 6px;"
+        "}"
+        "QPushButton#subtleLinkBtn:hover {"
+        "  color: %3;"
+        "}"
+    ).arg(inputBg, inputBorder, textColor, btnBg, btnBorder, btnHover, subtextColor);
+
+    qss += QString(
         "QListWidget {"
         "  background-color: transparent;"
         "  border: none;"
@@ -653,27 +1027,106 @@ void SettingsDialog::applyTheme(ThemePreviewCard::ThemeMode mode) {
         "QListWidget::item {"
         "  padding: 7px 10px;"
         "  border-radius: 8px;"
-        "  margin: 1px 4px;"
+        "  margin: 1px 2px;"
         "  font-size: 13px;"
-        "  color: %9;"
+        "  color: %1;"
         "  font-weight: 500;"
         "}"
         "QListWidget::item:hover {"
-        "  background-color: %15;"
-        "  color: %2;"
+        "  background-color: %2;"
+        "  color: %3;"
         "}"
         "QListWidget::item:selected {"
-        "  background-color: %16;"
-        "  color: %2;"
+        "  background-color: %4;"
+        "  color: %3;"
         "  font-weight: 600;"
         "}"
-    ).arg(
-        mainBg, textColor, sidebarBg, sidebarBorder, searchBg, searchBorder,
-        cardBg, cardBorder, subtextColor, dividerColor, inputBg, inputBorder,
-        btnBg, btnBorder, itemHover, itemSelected
-    ));
+        "#vocabChip {"
+        "  background-color: %5;"
+        "  border: 1px solid %6;"
+        "  border-radius: 14px;"
+        "}"
+        "#vocabChip:hover {"
+        "  background-color: %7;"
+        "}"
+        "#vocabChipLabel {"
+        "  font-size: 12.5px;"
+        "  font-weight: 500;"
+        "  color: %3;"
+        "  background: transparent;"
+        "}"
+        "#vocabChipRemoveBtn {"
+        "  background: transparent;"
+        "  border: none;"
+        "  border-radius: 8px;"
+        "  color: %1;"
+        "  font-size: 13px;"
+        "  font-weight: 700;"
+        "  padding: 0px;"
+        "}"
+        "#vocabChipRemoveBtn:hover {"
+        "  background-color: %6;"
+        "  color: %3;"
+        "}"
+    ).arg(subtextColor, itemHover, textColor, itemSelected, chipBg, chipBorder, chipHover);
 
+    qss += QString(
+        "#appTableHeader {"
+        "  background-color: %1;"
+        "  border-bottom: 1px solid %2;"
+        "  border-top-left-radius: 11px;"
+        "  border-top-right-radius: 11px;"
+        "}"
+        "#appTableColLabel {"
+        "  font-size: 11px;"
+        "  font-weight: 700;"
+        "  color: %3;"
+        "  letter-spacing: 0.04em;"
+        "  background: transparent;"
+        "}"
+        "#appRowBundleId {"
+        "  font-size: 11px;"
+        "  color: %3;"
+        "  font-family: Menlo, Monaco, monospace;"
+        "}"
+        "QPushButton#filterPill {"
+        "  background-color: %4;"
+        "  border: 1px solid %2;"
+        "  border-radius: 10px;"
+        "  min-height: 22px;"
+        "  padding: 2px 11px;"
+        "  font-size: 12px;"
+        "  font-weight: 600;"
+        "  color: %3;"
+        "}"
+        "QPushButton#filterPill:hover {"
+        "  color: %5;"
+        "}"
+        "QPushButton#filterPillActive {"
+        "  background-color: %6;"
+        "  border: 1px solid %7;"
+        "  border-radius: 10px;"
+        "  min-height: 22px;"
+        "  padding: 2px 11px;"
+        "  font-size: 12px;"
+        "  font-weight: 700;"
+        "  color: %7;"
+        "}"
+    ).arg(tableHeaderBg, cardBorder, subtextColor, pillInactive, textColor, pillActiveBg, pillActiveFg);
+
+    setStyleSheet(qss);
+
+    if (sidebarLogoLabel_) {
+        sidebarLogoLabel_->setPixmap(renderInlineLogoPixmap(26, isDarkTheme_));
+    }
+    if (typingEngineLogoLabel_) {
+        typingEngineLogoLabel_->setPixmap(renderInlineLogoPixmap(30, isDarkTheme_));
+    }
+
+    refreshDynamicBadgeStyles();
     buildSidebar();
+    updateAppFilterButtonStates();
+
     for (auto* child : findChildren<QWidget*>()) {
         child->update();
     }
@@ -690,27 +1143,51 @@ void SettingsDialog::setupUi() {
     // ==========================================
     auto* sidebarContainer = new QWidget(this);
     sidebarContainer->setObjectName("sidebarContainer");
-    sidebarContainer->setFixedWidth(230);
+    sidebarContainer->setFixedWidth(238);
     auto* sidebarLayout = new QVBoxLayout(sidebarContainer);
-    sidebarLayout->setContentsMargins(10, 14, 10, 14);
-    sidebarLayout->setSpacing(8);
+    sidebarLayout->setContentsMargins(12, 16, 12, 14);
+    sidebarLayout->setSpacing(10);
+
+    // Inline Brand Logo Header
+    auto* brandRow = new QHBoxLayout();
+    brandRow->setContentsMargins(4, 0, 4, 2);
+    brandRow->setSpacing(9);
+
+    sidebarLogoLabel_ = new QLabel(sidebarContainer);
+    sidebarLogoLabel_->setFixedSize(26, 26);
+    sidebarLogoLabel_->setPixmap(renderInlineLogoPixmap(26, false));
+    brandRow->addWidget(sidebarLogoLabel_);
+
+    auto* brandTitle = new QLabel(tr("Inline"), sidebarContainer);
+    brandTitle->setObjectName("sidebarBrandTitle");
+    brandRow->addWidget(brandTitle);
+
+    brandRow->addStretch();
+
+    auto* verPill = new QLabel(tr("v1.13"), sidebarContainer);
+    verPill->setObjectName("sidebarVersionPill");
+    brandRow->addWidget(verPill);
+
+    sidebarLayout->addLayout(brandRow);
 
     // Search bar
     searchEdit_ = new QLineEdit(sidebarContainer);
     searchEdit_->setObjectName("searchEdit");
-    searchEdit_->setPlaceholderText(tr("Search settings"));
+    searchEdit_->setPlaceholderText(tr("Search settings..."));
     connect(searchEdit_, &QLineEdit::textChanged, this, &SettingsDialog::onSearchFilterChanged);
     sidebarLayout->addWidget(searchEdit_);
 
     // Sidebar navigation list
     sidebarList_ = new QListWidget(sidebarContainer);
+    sidebarList_->setIconSize(QSize(16, 16));
+    sidebarList_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     buildSidebar();
     connect(sidebarList_, &QListWidget::currentRowChanged, this, &SettingsDialog::onSidebarItemChanged);
-    sidebarLayout->addWidget(sidebarList_);
+    sidebarLayout->addWidget(sidebarList_, 1);
 
-    // Version label at bottom
-    auto* versionLabel = new QLabel(tr("Inline macOS • v1.12"), sidebarContainer);
-    versionLabel->setStyleSheet("font-size: 10px; color: #9CA3AF; padding: 4px 6px; font-weight: 500;");
+    // Footer caption at bottom of sidebar
+    auto* versionLabel = new QLabel(tr("Inline macOS • v1.13"), sidebarContainer);
+    versionLabel->setStyleSheet("font-size: 11px; color: #9CA3AF; padding: 2px 6px; font-weight: 500;");
     sidebarLayout->addWidget(versionLabel);
 
     mainLayout->addWidget(sidebarContainer);
@@ -746,21 +1223,24 @@ void SettingsDialog::buildSidebar() {
     };
 
     const std::vector<NavItem> items = {
-        {IconType::Gear, tr("ESSENTIALS"), true},
-        {IconType::Gear, tr("General"), false},
-        {IconType::Bolt, tr("Typing Engine"), false},
+        {IconType::Gear,      tr("ESSENTIALS"), true},
+        {IconType::Gear,      tr("General"), false},
+        {IconType::Bolt,      tr("Typing Engine"), false},
         {IconType::GhostText, tr("Ghost Text (Beta)"), false},
-        {IconType::Display, tr("Appearance"), false},
-        {IconType::Book, tr("CUSTOMIZATION"), true},
-        {IconType::Book, tr("Vocabulary & Slang"), false},
-        {IconType::Shield, tr("Excluded Apps"), false},
-        {IconType::Terminal, tr("UTILITIES"), true},
-        {IconType::Terminal, tr("Playground"), false},
-        {IconType::Lock, tr("Permissions & Health"), false}
+        {IconType::Display,   tr("Appearance"), false},
+        {IconType::Book,      tr("CUSTOMIZATION"), true},
+        {IconType::Book,      tr("Vocabulary & Slang"), false},
+        {IconType::Shield,    tr("Excluded Apps"), false},
+        {IconType::Terminal,  tr("UTILITIES"), true},
+        {IconType::Terminal,  tr("Playground"), false},
+        {IconType::Lock,      tr("Permissions & Health"), false}
     };
 
-    QColor iconCol = isDarkTheme_ ? QColor(156, 163, 175) : QColor(75, 85, 99);
-    for (const auto& item : items) {
+    const QColor iconCol       = isDarkTheme_ ? QColor(161, 161, 170) : QColor(82, 92, 106);
+    const QColor activeIconCol = isDarkTheme_ ? QColor(74, 222, 128)  : QColor(22, 163, 74);
+
+    for (int i = 0; i < static_cast<int>(items.size()); ++i) {
+        const auto& item = items[static_cast<size_t>(i)];
         auto* listItem = new QListWidgetItem(sidebarList_);
         if (item.isHeader) {
             listItem->setText(item.title);
@@ -769,17 +1249,30 @@ void SettingsDialog::buildSidebar() {
             f.setPointSize(9);
             f.setWeight(QFont::Bold);
             listItem->setFont(f);
-            listItem->setForeground(isDarkTheme_ ? QColor(156, 163, 175) : QColor(107, 114, 128));
-            listItem->setSizeHint(QSize(200, 26));
+            listItem->setForeground(isDarkTheme_ ? QColor(113, 113, 122) : QColor(107, 114, 128));
+            listItem->setSizeHint(QSize(204, 26));
         } else {
             listItem->setText(item.title);
-            listItem->setIcon(renderVectorIcon(item.icon, iconCol, 16));
+            listItem->setIcon(renderVectorIcon(item.icon, i == prevRow ? activeIconCol : iconCol, 16));
             listItem->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
-            listItem->setSizeHint(QSize(200, 34));
+            listItem->setSizeHint(QSize(204, 34));
         }
         sidebarList_->addItem(listItem);
     }
     sidebarList_->setCurrentRow(prevRow);
+}
+
+void SettingsDialog::setPage(int index) {
+    if (!pageStack_) return;
+    pageStack_->setCurrentIndex(index);
+    if (sidebarList_) {
+        static const int kPageToSidebarRow[] = {1, 2, 3, 4, 6, 7, 9, 10};
+        if (index >= 0 && index < 8) {
+            QSignalBlocker b(sidebarList_);
+            sidebarList_->setCurrentRow(kPageToSidebarRow[index]);
+            buildSidebar();
+        }
+    }
 }
 
 void SettingsDialog::onSidebarItemChanged(int index) {
@@ -795,6 +1288,7 @@ void SettingsDialog::onSidebarItemChanged(int index) {
     else return;
 
     pageStack_->setCurrentIndex(targetPage);
+    buildSidebar();
 }
 
 void SettingsDialog::onSearchFilterChanged(const QString& query) {
@@ -836,26 +1330,26 @@ QWidget* SettingsDialog::createSettingCard() {
 QWidget* SettingsDialog::createSettingRow(IconType icon, const QString& title, const QString& subtitle, QWidget* controlWidget, bool isLast) {
     auto* row = new QWidget();
     auto* rowLayout = new QHBoxLayout(row);
-    rowLayout->setContentsMargins(14, 12, 14, 12);
-    rowLayout->setSpacing(12);
+    rowLayout->setContentsMargins(16, 13, 16, 13);
+    rowLayout->setSpacing(13);
 
-    // Vector Icon badge in monochrome rounded container
     rowLayout->addWidget(createIconBadge(icon));
 
-    // Text descriptions
     auto* textLayout = new QVBoxLayout();
     textLayout->setSpacing(2);
     auto* titleLabel = new QLabel(title, row);
     titleLabel->setObjectName("settingRowTitle");
     titleLabel->setWordWrap(true);
-    titleLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    titleLabel->setMinimumWidth(0);
+    titleLabel->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Minimum);
     textLayout->addWidget(titleLabel);
 
     if (!subtitle.isEmpty()) {
         auto* subLabel = new QLabel(subtitle, row);
         subLabel->setObjectName("settingRowSubtitle");
         subLabel->setWordWrap(true);
-        subLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+        subLabel->setMinimumWidth(0);
+        subLabel->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Minimum);
         textLayout->addWidget(subLabel);
     }
     rowLayout->addLayout(textLayout, 1);
@@ -871,11 +1365,15 @@ QWidget* SettingsDialog::createSettingRow(IconType icon, const QString& title, c
         containerLayout->setSpacing(0);
         containerLayout->addWidget(row);
 
-        auto* divider = new QFrame();
+        auto* dividerWrap = new QWidget(container);
+        auto* divLayout = new QHBoxLayout(dividerWrap);
+        divLayout->setContentsMargins(16, 0, 16, 0);
+        auto* divider = new QFrame(dividerWrap);
         divider->setObjectName("settingRowDivider");
         divider->setFrameShape(QFrame::HLine);
         divider->setFrameShadow(QFrame::Plain);
-        containerLayout->addWidget(divider);
+        divLayout->addWidget(divider);
+        containerLayout->addWidget(dividerWrap);
         return container;
     }
 
@@ -888,14 +1386,13 @@ QWidget* SettingsDialog::createSettingRow(IconType icon, const QString& title, c
 QWidget* SettingsDialog::createGeneralPage() {
     auto* content = new QWidget();
     auto* layout = new QVBoxLayout(content);
-    layout->setContentsMargins(28, 28, 28, 28);
+    layout->setContentsMargins(28, 26, 28, 28);
     layout->setSpacing(16);
 
     auto* header = new QLabel(tr("General"), content);
     header->setObjectName("pageHeader");
     layout->addWidget(header);
 
-    // Card 1: Core System Integration
     auto* card1 = createSettingCard();
     auto* card1Layout = new QVBoxLayout(card1);
     card1Layout->setContentsMargins(0, 0, 0, 0);
@@ -906,14 +1403,12 @@ QWidget* SettingsDialog::createGeneralPage() {
     connect(launchAtLoginToggle_, &QAbstractButton::toggled, this, &SettingsDialog::saveToConfig);
     card1Layout->addWidget(createSettingRow(IconType::Laptop, tr("Launch at login"), tr("Opens automatically in the menu bar every time you start your Mac."), launchAtLoginToggle_, false));
 
-    languageCombo_ = new QComboBox(card1);
+    languageCombo_ = new InlineComboBox(card1);
     languageCombo_->addItem("English (US)");
     languageCombo_->setMinimumWidth(180);
-    languageCombo_->setSizeAdjustPolicy(QComboBox::AdjustToContents);
     card1Layout->addWidget(createSettingRow(IconType::Globe, tr("Language"), tr("Active autocorrection vocabulary rules and dictionary."), languageCombo_, true));
     layout->addWidget(card1);
 
-    // Card 2: Engine Status & Undo
     auto* card2 = createSettingCard();
     auto* card2Layout = new QVBoxLayout(card2);
     card2Layout->setContentsMargins(0, 0, 0, 0);
@@ -930,17 +1425,18 @@ QWidget* SettingsDialog::createGeneralPage() {
     card2Layout->addWidget(createSettingRow(IconType::Undo, tr("Single-Key Undo on Backspace"), tr("Pressing Backspace right after a correction reverts the word back to your exact input."), singleKeyUndoToggle_, true));
     layout->addWidget(card2);
 
-    // Card 3: Walkthrough & Feedback
     auto* card3 = createSettingCard();
     auto* card3Layout = new QVBoxLayout(card3);
     card3Layout->setContentsMargins(0, 0, 0, 0);
     card3Layout->setSpacing(0);
 
     auto* walkthroughBtn = new QPushButton(tr("Open Walkthrough"), card3);
+    walkthroughBtn->setCursor(Qt::PointingHandCursor);
     connect(walkthroughBtn, &QPushButton::clicked, this, &SettingsDialog::openWizard);
-    card3Layout->addWidget(createSettingRow(IconType::Book, tr("Feature Walkthrough & Setup"), tr("View the interactive 5-step slide show covering how Inline works, Ghost Text, features, and permissions."), walkthroughBtn, false));
+    card3Layout->addWidget(createSettingRow(IconType::Book, tr("Feature Walkthrough & Setup"), tr("View the interactive 3-step guide covering autocorrect, shortcuts, and permissions."), walkthroughBtn, false));
 
     auto* feedbackBtn = new QPushButton(tr("Send feedback"), card3);
+    feedbackBtn->setCursor(Qt::PointingHandCursor);
     connect(feedbackBtn, &QPushButton::clicked, this, []() {
         QDesktopServices::openUrl(QUrl("https://github.com/LaxExe/Inline-MacOS-Win32Build/issues"));
     });
@@ -952,18 +1448,68 @@ QWidget* SettingsDialog::createGeneralPage() {
 }
 
 // ============================================================================
-// Page 1: Typing Engine
+// Page 1: Typing Engine (Inline Logo + Global Shortcuts on Top)
 // ============================================================================
 QWidget* SettingsDialog::createTypingEnginePage() {
     auto* content = new QWidget();
     auto* layout = new QVBoxLayout(content);
-    layout->setContentsMargins(28, 28, 28, 28);
-    layout->setSpacing(16);
+    layout->setContentsMargins(28, 26, 28, 28);
+    layout->setSpacing(15);
 
+    // Header with Inline Brand Logo
+    auto* headerRow = new QHBoxLayout();
+    headerRow->setSpacing(12);
+
+    typingEngineLogoLabel_ = new QLabel(content);
+    typingEngineLogoLabel_->setFixedSize(30, 30);
+    typingEngineLogoLabel_->setPixmap(renderInlineLogoPixmap(30, false));
+    headerRow->addWidget(typingEngineLogoLabel_, 0, Qt::AlignVCenter);
+
+    auto* headerTextCol = new QVBoxLayout();
+    headerTextCol->setSpacing(1);
     auto* header = new QLabel(tr("Typing Engine"), content);
     header->setObjectName("pageHeader");
-    layout->addWidget(header);
+    headerTextCol->addWidget(header);
 
+    auto* headerSub = new QLabel(tr("Global shortcuts, confidence thresholds, and deterministic writing rules."), content);
+    headerSub->setObjectName("pageSubtitle");
+    headerTextCol->addWidget(headerSub);
+
+    headerRow->addLayout(headerTextCol, 1);
+    layout->addLayout(headerRow);
+
+    // 1. GLOBAL SHORTCUTS (Promoted to the very top)
+    auto* secShortcuts = new QLabel(tr("GLOBAL SHORTCUTS"), content);
+    secShortcuts->setObjectName("sectionHeader");
+    layout->addWidget(secShortcuts);
+
+    auto* shortcutsCard = createSettingCard();
+    auto* shortcutsCardLayout = new QVBoxLayout(shortcutsCard);
+    shortcutsCardLayout->setContentsMargins(0, 0, 0, 0);
+    shortcutsCardLayout->setSpacing(0);
+
+    addWordHotkeyCombo_ = new InlineComboBox(shortcutsCard);
+    addWordHotkeyCombo_->addItem("⌘⌥⇧D  (Cmd + Option + Shift + D)");
+    addWordHotkeyCombo_->addItem("⌘⌥⇧I  (Cmd + Option + Shift + I)");
+    addWordHotkeyCombo_->addItem("⌘⇧D  (Cmd + Shift + D)");
+    addWordHotkeyCombo_->addItem("⌥⇧D  (Option + Shift + D)");
+    addWordHotkeyCombo_->addItem("⌃⌥D  (Control + Option + D)");
+    addWordHotkeyCombo_->addItem("⌘⌥D  (Cmd + Option + D)");
+    addWordHotkeyCombo_->setMinimumWidth(256);
+    connect(addWordHotkeyCombo_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this]() {
+        saveToConfig();
+        rebuildVocabularyChips();
+    });
+    shortcutsCardLayout->addWidget(createSettingRow(
+        IconType::Keyboard,
+        tr("Add to Known Words Shortcut"),
+        tr("Highlight any word in any app and press this shortcut to save it and revert the correction."),
+        addWordHotkeyCombo_,
+        true
+    ));
+    layout->addWidget(shortcutsCard);
+
+    // 2. ENGINE ARCHITECTURE & SENSITIVITY
     auto* sec1 = new QLabel(tr("ENGINE ARCHITECTURE & SENSITIVITY"), content);
     sec1->setObjectName("sectionHeader");
     layout->addWidget(sec1);
@@ -973,28 +1519,44 @@ QWidget* SettingsDialog::createTypingEnginePage() {
     card1Layout->setContentsMargins(0, 0, 0, 0);
     card1Layout->setSpacing(0);
 
-    auto* engineBadge = new QLabel(tr("Active (< 2 µs)"), card1);
-    engineBadge->setStyleSheet("background-color: #DCFCE7; color: #166534; font-size: 11px; font-weight: 700; border-radius: 6px; padding: 4px 8px;");
-    card1Layout->addWidget(createSettingRow(IconType::Bolt, tr("Tier-1 Hybrid SymSpell + 243K Bigrams"), tr("Sub-microsecond deterministic typo correction with contextual n-gram probability."), engineBadge, false));
+    engineArchBadge_ = new QLabel(tr("Active (< 2 µs)"), card1);
+    card1Layout->addWidget(createSettingRow(
+        IconType::Bolt,
+        tr("Tier-1 Hybrid SymSpell + 243K Bigrams"),
+        tr("Sub-microsecond deterministic typo correction with contextual n-gram probability."),
+        engineArchBadge_,
+        false
+    ));
 
-    sensitivityCombo_ = new QComboBox(card1);
+    sensitivityCombo_ = new InlineComboBox(card1);
     sensitivityCombo_->addItem(tr("Conservative"));
     sensitivityCombo_->addItem(tr("Balanced"));
     sensitivityCombo_->addItem(tr("Aggressive"));
     sensitivityCombo_->setMinimumWidth(180);
-    sensitivityCombo_->setSizeAdjustPolicy(QComboBox::AdjustToContents);
     connect(sensitivityCombo_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &SettingsDialog::saveToConfig);
-    card1Layout->addWidget(createSettingRow(IconType::Gauge, tr("Correction Confidence"), tr("Determines how confident the bigram and frequency model must be before replacing text."), sensitivityCombo_, false));
+    card1Layout->addWidget(createSettingRow(
+        IconType::Gauge,
+        tr("Correction Confidence"),
+        tr("Determines how confident the bigram and frequency model must be before replacing text."),
+        sensitivityCombo_,
+        false
+    ));
 
-    editDistanceCombo_ = new QComboBox(card1);
+    editDistanceCombo_ = new InlineComboBox(card1);
     editDistanceCombo_->addItem(tr("1 letter mistake"));
     editDistanceCombo_->addItem(tr("2 letter mistakes"));
     editDistanceCombo_->setMinimumWidth(180);
-    editDistanceCombo_->setSizeAdjustPolicy(QComboBox::AdjustToContents);
     connect(editDistanceCombo_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &SettingsDialog::saveToConfig);
-    card1Layout->addWidget(createSettingRow(IconType::Ruler, tr("Maximum Typo Distance"), tr("Allows correcting typos that are up to 1 or 2 letters apart from the target word."), editDistanceCombo_, true));
+    card1Layout->addWidget(createSettingRow(
+        IconType::Ruler,
+        tr("Maximum Typo Distance"),
+        tr("Allows correcting typos that are up to 1 or 2 letters apart from the target word."),
+        editDistanceCombo_,
+        true
+    ));
     layout->addWidget(card1);
 
+    // 3. TEXT TRANSFORMATION RULES
     auto* sec2 = new QLabel(tr("TEXT TRANSFORMATION RULES"), content);
     sec2->setObjectName("sectionHeader");
     layout->addWidget(sec2);
@@ -1007,39 +1569,34 @@ QWidget* SettingsDialog::createTypingEnginePage() {
     sentenceCorrectionToggle_ = new ToggleSwitch(card2);
     sentenceCorrectionToggle_->setChecked(true);
     connect(sentenceCorrectionToggle_, &QAbstractButton::toggled, this, &SettingsDialog::saveToConfig);
-    card2Layout->addWidget(createSettingRow(IconType::TextCase, tr("Sentence & Proper Noun Capitalization"), tr("Capitalizes sentences, days, months, states, and countries while skipping domains like gmail.com."), sentenceCorrectionToggle_, false));
+    card2Layout->addWidget(createSettingRow(
+        IconType::TextCase,
+        tr("Sentence & Proper Noun Capitalization"),
+        tr("Capitalizes sentences, days, months, states, and countries while skipping domains like gmail.com."),
+        sentenceCorrectionToggle_,
+        false
+    ));
 
     runTogetherToggle_ = new ToggleSwitch(card2);
     runTogetherToggle_->setChecked(true);
     connect(runTogetherToggle_, &QAbstractButton::toggled, this, &SettingsDialog::saveToConfig);
-    card2Layout->addWidget(createSettingRow(IconType::WordSplit, tr("Run-Together Word Splitting"), tr("Detects concatenated words (e.g. 'whenI', 'twowords') and cleanly adds spaces."), runTogetherToggle_, false));
+    card2Layout->addWidget(createSettingRow(
+        IconType::WordSplit,
+        tr("Run-Together Word Splitting"),
+        tr("Detects concatenated words (e.g. 'whenI', 'twowords') and cleanly adds spaces."),
+        runTogetherToggle_,
+        false
+    ));
 
-    auto* slangBadge = new QLabel(tr("Protected"), card2);
-    slangBadge->setStyleSheet("background-color: #DCFCE7; color: #166534; font-size: 11px; font-weight: 700; border-radius: 6px; padding: 4px 8px;");
-    card2Layout->addWidget(createSettingRow(IconType::Tag, tr("Slang, Acronyms & Brands"), tr("Preserves acronyms (IBM, BMO), major brands (Ford, Cofactor), names, and short forms without corruption."), slangBadge, true));
+    slangProtectedBadge_ = new QLabel(tr("Protected"), card2);
+    card2Layout->addWidget(createSettingRow(
+        IconType::Tag,
+        tr("Slang, Acronyms & Brands"),
+        tr("Preserves acronyms (IBM, BMO), major brands (Ford, Cofactor), names, and short forms without corruption."),
+        slangProtectedBadge_,
+        true
+    ));
     layout->addWidget(card2);
-
-    auto* sec3 = new QLabel(tr("GLOBAL SHORTCUTS"), content);
-    sec3->setObjectName("sectionHeader");
-    layout->addWidget(sec3);
-
-    auto* card3 = createSettingCard();
-    auto* card3Layout = new QVBoxLayout(card3);
-    card3Layout->setContentsMargins(0, 0, 0, 0);
-    card3Layout->setSpacing(0);
-
-    addWordHotkeyCombo_ = new QComboBox(card3);
-    addWordHotkeyCombo_->addItem("⌘⌥⇧D  (Cmd + Option + Shift + D)");
-    addWordHotkeyCombo_->addItem("⌘⌥⇧I  (Cmd + Option + Shift + I)");
-    addWordHotkeyCombo_->addItem("⌘⇧D  (Cmd + Shift + D)");
-    addWordHotkeyCombo_->addItem("⌥⇧D  (Option + Shift + D)");
-    addWordHotkeyCombo_->addItem("⌃⌥D  (Control + Option + D)");
-    addWordHotkeyCombo_->addItem("⌘⌥D  (Cmd + Option + D)");
-    addWordHotkeyCombo_->setMinimumWidth(260);
-    addWordHotkeyCombo_->setSizeAdjustPolicy(QComboBox::AdjustToContents);
-    connect(addWordHotkeyCombo_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &SettingsDialog::saveToConfig);
-    card3Layout->addWidget(createSettingRow(IconType::Keyboard, tr("Add to Known Words Shortcut"), tr("Highlight any word in any app and press this shortcut to save it to known words and revert the correction."), addWordHotkeyCombo_, true));
-    layout->addWidget(card3);
 
     layout->addStretch();
     return wrapInPageScrollArea(content);
@@ -1051,8 +1608,8 @@ QWidget* SettingsDialog::createTypingEnginePage() {
 QWidget* SettingsDialog::createGhostTextPage() {
     auto* content = new QWidget();
     auto* layout = new QVBoxLayout(content);
-    layout->setContentsMargins(28, 28, 28, 28);
-    layout->setSpacing(16);
+    layout->setContentsMargins(28, 26, 28, 28);
+    layout->setSpacing(15);
 
     auto* header = new QLabel(tr("Ghost Text (Beta)"), content);
     header->setObjectName("pageHeader");
@@ -1060,8 +1617,8 @@ QWidget* SettingsDialog::createGhostTextPage() {
 
     auto* betaNoticeCard = createSettingCard();
     auto* betaNoticeLayout = new QHBoxLayout(betaNoticeCard);
-    betaNoticeLayout->setContentsMargins(14, 12, 14, 12);
-    betaNoticeLayout->setSpacing(12);
+    betaNoticeLayout->setContentsMargins(16, 13, 16, 13);
+    betaNoticeLayout->setSpacing(13);
     betaNoticeLayout->addWidget(createIconBadge(IconType::GhostText));
 
     auto* betaNoticeText = new QVBoxLayout();
@@ -1093,40 +1650,36 @@ QWidget* SettingsDialog::createGhostTextPage() {
     ghostEnabledToggle_ = new ToggleSwitch(card1);
     ghostEnabledToggle_->setChecked(false);
     connect(ghostEnabledToggle_, &QAbstractButton::toggled, this, &SettingsDialog::saveToConfig);
-    card1Layout->addWidget(createSettingRow(IconType::GhostText, tr("Ghost Text Predictions (Beta)"), tr("Beta feature under testing. Predicts the next words beside your cursor across native and browser apps (Cmd+Option+Shift+G). Note: Experimental feature; won't work on all Macs."), ghostEnabledToggle_, false));
+    card1Layout->addWidget(createSettingRow(IconType::GhostText, tr("Ghost Text Predictions (Beta)"), tr("Predicts the next words beside your cursor across native and browser apps (Cmd+Option+Shift+G)."), ghostEnabledToggle_, false));
 
-    acceptKeyCombo_ = new QComboBox(card1);
+    acceptKeyCombo_ = new InlineComboBox(card1);
     acceptKeyCombo_->addItem(tr("Tab"));
     acceptKeyCombo_->addItem(tr("Right Arrow"));
     acceptKeyCombo_->setMinimumWidth(180);
-    acceptKeyCombo_->setSizeAdjustPolicy(QComboBox::AdjustToContents);
     connect(acceptKeyCombo_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &SettingsDialog::saveToConfig);
     card1Layout->addWidget(createSettingRow(IconType::Keyboard, tr("Accept Prediction Key"), tr("Key used to insert the inline gray suggestion into your active text field."), acceptKeyCombo_, false));
 
-    acceptModeCombo_ = new QComboBox(card1);
+    acceptModeCombo_ = new InlineComboBox(card1);
     acceptModeCombo_->addItem(tr("Whole suggestion"));
     acceptModeCombo_->addItem(tr("One word (Current word only)"));
-    acceptModeCombo_->setMinimumWidth(240);
-    acceptModeCombo_->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+    acceptModeCombo_->setMinimumWidth(235);
     connect(acceptModeCombo_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &SettingsDialog::saveToConfig);
     card1Layout->addWidget(createSettingRow(IconType::WordSplit, tr("Accept Granularity"), tr("Insert the full predicted phrase at once or only finish the active word when you hit Tab."), acceptModeCombo_, false));
 
-    predictionLengthCombo_ = new QComboBox(card1);
+    predictionLengthCombo_ = new InlineComboBox(card1);
     predictionLengthCombo_->addItem(tr("Short (1-2 words)"));
     predictionLengthCombo_->addItem(tr("Balanced (2-3 words)"));
     predictionLengthCombo_->addItem(tr("Long (up to 5 words)"));
     predictionLengthCombo_->addItem(tr("One word only (current word)"));
-    predictionLengthCombo_->setMinimumWidth(260);
-    predictionLengthCombo_->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+    predictionLengthCombo_->setMinimumWidth(245);
     connect(predictionLengthCombo_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &SettingsDialog::saveToConfig);
     card1Layout->addWidget(createSettingRow(IconType::Ruler, tr("Suggestion Length"), tr("Maximum number of words predicted ahead of your cursor."), predictionLengthCombo_, false));
 
-    ghostStyleCombo_ = new QComboBox(card1);
+    ghostStyleCombo_ = new InlineComboBox(card1);
     ghostStyleCombo_->addItem(tr("Subtle"));
     ghostStyleCombo_->addItem(tr("Standard"));
     ghostStyleCombo_->addItem(tr("High contrast"));
     ghostStyleCombo_->setMinimumWidth(180);
-    ghostStyleCombo_->setSizeAdjustPolicy(QComboBox::AdjustToContents);
     connect(ghostStyleCombo_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &SettingsDialog::saveToConfig);
     card1Layout->addWidget(createSettingRow(IconType::Display, tr("Overlay Contrast"), tr("Controls the opacity of inline gray ghost text beside your cursor."), ghostStyleCombo_, true));
     layout->addWidget(card1);
@@ -1146,11 +1699,9 @@ QWidget* SettingsDialog::createGhostTextPage() {
     card2Layout->addWidget(createSettingRow(IconType::Bolt, tr("Smart Context Model"), tr("Uses the bundled SmolLM2-135M neural model locally on-device with zero network access."), smartPredictionsToggle_, false));
 
     llmStatusBadge_ = new QLabel(tr("Ready (Standby)"), card2);
-    llmStatusBadge_->setStyleSheet("background-color: #DCFCE7; color: #166534; font-size: 11px; font-weight: 700; border-radius: 6px; padding: 4px 8px;");
     card2Layout->addWidget(createSettingRow(IconType::Activity, tr("Model Status"), tr("Out-of-process helper state and automatic thermal/memory protection."), llmStatusBadge_, false));
 
     llmLatencyBadge_ = new QLabel(tr("~15 ms (SmolLM2-135M)"), card2);
-    llmLatencyBadge_->setStyleSheet("background-color: #E0E7FF; color: #3730A3; font-size: 11px; font-weight: 700; border-radius: 6px; padding: 4px 8px;");
     card2Layout->addWidget(createSettingRow(IconType::Gauge, tr("Inference Latency"), tr("Latest multi-word continuation latency on 2 Apple Silicon efficiency cores."), llmLatencyBadge_, true));
     layout->addWidget(card2);
 
@@ -1159,13 +1710,13 @@ QWidget* SettingsDialog::createGhostTextPage() {
 }
 
 // ============================================================================
-// Page 3: Appearance
+// Page 3: Appearance (Defaults to Light Mode)
 // ============================================================================
 QWidget* SettingsDialog::createAppearancePage() {
     auto* content = new QWidget();
     auto* layout = new QVBoxLayout(content);
-    layout->setContentsMargins(28, 28, 28, 28);
-    layout->setSpacing(16);
+    layout->setContentsMargins(28, 26, 28, 28);
+    layout->setSpacing(15);
 
     auto* header = new QLabel(tr("Appearance"), content);
     header->setObjectName("pageHeader");
@@ -1173,8 +1724,8 @@ QWidget* SettingsDialog::createAppearancePage() {
 
     auto* themeCard = createSettingCard();
     auto* themeLayout = new QVBoxLayout(themeCard);
-    themeLayout->setContentsMargins(16, 16, 16, 16);
-    themeLayout->setSpacing(12);
+    themeLayout->setContentsMargins(18, 18, 18, 18);
+    themeLayout->setSpacing(14);
 
     auto* themeTitle = new QLabel(tr("Interface Theme"), themeCard);
     themeTitle->setObjectName("settingRowTitle");
@@ -1185,23 +1736,23 @@ QWidget* SettingsDialog::createAppearancePage() {
     auto* cardRow = new QHBoxLayout();
     cardRow->setSpacing(16);
 
+    lightThemeCard_  = new ThemePreviewCard(ThemePreviewCard::ThemeMode::Light,  tr("Light"),  themeCard);
+    darkThemeCard_   = new ThemePreviewCard(ThemePreviewCard::ThemeMode::Dark,   tr("Dark"),   themeCard);
     systemThemeCard_ = new ThemePreviewCard(ThemePreviewCard::ThemeMode::System, tr("System"), themeCard);
-    lightThemeCard_ = new ThemePreviewCard(ThemePreviewCard::ThemeMode::Light, tr("Light"), themeCard);
-    darkThemeCard_ = new ThemePreviewCard(ThemePreviewCard::ThemeMode::Dark, tr("Dark"), themeCard);
 
-    systemThemeCard_->setSelected(true);
+    lightThemeCard_->setSelected(true);
 
+    connect(lightThemeCard_,  &ThemePreviewCard::clicked, this, [this]() { onThemeSelected(ThemePreviewCard::ThemeMode::Light); });
+    connect(darkThemeCard_,   &ThemePreviewCard::clicked, this, [this]() { onThemeSelected(ThemePreviewCard::ThemeMode::Dark); });
     connect(systemThemeCard_, &ThemePreviewCard::clicked, this, [this]() { onThemeSelected(ThemePreviewCard::ThemeMode::System); });
-    connect(lightThemeCard_, &ThemePreviewCard::clicked, this, [this]() { onThemeSelected(ThemePreviewCard::ThemeMode::Light); });
-    connect(darkThemeCard_, &ThemePreviewCard::clicked, this, [this]() { onThemeSelected(ThemePreviewCard::ThemeMode::Dark); });
 
-    cardRow->addWidget(systemThemeCard_);
     cardRow->addWidget(lightThemeCard_);
     cardRow->addWidget(darkThemeCard_);
+    cardRow->addWidget(systemThemeCard_);
     cardRow->addStretch();
     themeLayout->addLayout(cardRow);
 
-    auto* themeSub = new QLabel(tr("Applies to Inline's own windows and panels, not to the whole Mac."), themeCard);
+    auto* themeSub = new QLabel(tr("Defaults to Light mode. Applies to Inline's settings and onboarding windows, while the menu bar icon adapts automatically to your macOS wallpaper."), themeCard);
     themeSub->setObjectName("settingRowSubtitle");
     themeSub->setWordWrap(true);
     themeSub->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
@@ -1214,141 +1765,747 @@ QWidget* SettingsDialog::createAppearancePage() {
 
 void SettingsDialog::onThemeSelected(ThemePreviewCard::ThemeMode mode) {
     currentTheme_ = mode;
-    systemThemeCard_->setSelected(mode == ThemePreviewCard::ThemeMode::System);
-    lightThemeCard_->setSelected(mode == ThemePreviewCard::ThemeMode::Light);
-    darkThemeCard_->setSelected(mode == ThemePreviewCard::ThemeMode::Dark);
     applyTheme(mode);
     saveToConfig();
 }
 
 // ============================================================================
-// Page 3: Vocabulary & Slang
+// Page 4: Custom Vocabulary (Interactive Tag/Chip Presentation)
 // ============================================================================
 QWidget* SettingsDialog::createVocabularyPage() {
     auto* content = new QWidget();
     auto* layout = new QVBoxLayout(content);
-    layout->setContentsMargins(28, 28, 28, 28);
-    layout->setSpacing(16);
+    layout->setContentsMargins(28, 26, 28, 28);
+    layout->setSpacing(15);
 
+    auto* headerCol = new QVBoxLayout();
+    headerCol->setSpacing(2);
     auto* header = new QLabel(tr("Custom Vocabulary"), content);
     header->setObjectName("pageHeader");
-    layout->addWidget(header);
+    headerCol->addWidget(header);
 
-    auto* card = createSettingCard();
-    card->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Expanding);
-    auto* cardLayout = new QVBoxLayout(card);
-    cardLayout->setContentsMargins(16, 16, 16, 16);
-    cardLayout->setSpacing(10);
+    auto* subHeader = new QLabel(tr("Words saved here are never altered, split, or autocorrected by Inline."), content);
+    subHeader->setObjectName("pageSubtitle");
+    headerCol->addWidget(subHeader);
+    layout->addLayout(headerCol);
 
-    auto* titleLabel = new QLabel(tr("Ignored Words & Technical Jargon"), card);
-    titleLabel->setObjectName("settingRowTitle");
-    titleLabel->setWordWrap(true);
-    titleLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    cardLayout->addWidget(titleLabel);
+    // Card 1: Quick Add Word Bar
+    auto* addCard = createSettingCard();
+    auto* addCardLayout = new QVBoxLayout(addCard);
+    addCardLayout->setContentsMargins(16, 15, 16, 15);
+    addCardLayout->setSpacing(10);
 
-    auto* subLabel = new QLabel(tr("Words entered here will never be touched, modified, or autocorrected by Inline. Highlight any word in any app and press your shortcut to instantly add it. Separate words by commas or new lines."), card);
-    subLabel->setObjectName("settingRowSubtitle");
-    subLabel->setWordWrap(true);
-    subLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    cardLayout->addWidget(subLabel);
+    auto* addTitle = new QLabel(tr("Add Protected Words"), addCard);
+    addTitle->setObjectName("settingRowTitle");
+    addCardLayout->addWidget(addTitle);
 
-    ignoreWordsEdit_ = new QPlainTextEdit(card);
-    ignoreWordsEdit_->setPlaceholderText(tr("Kubernetes, Jira, subagent, monorepo, SwiftUI"));
-    ignoreWordsEdit_->setMinimumHeight(180);
-    ignoreWordsEdit_->setLineWrapMode(QPlainTextEdit::WidgetWidth);
-    ignoreWordsEdit_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
-    connect(ignoreWordsEdit_, &QPlainTextEdit::textChanged, this, &SettingsDialog::saveToConfig);
-    cardLayout->addWidget(ignoreWordsEdit_, 1);
+    auto* addRow = new QHBoxLayout();
+    addRow->setSpacing(10);
 
-    auto* infoBadge = new QLabel(tr("82,900+ English words and 180+ internet chat acronyms already loaded."), card);
-    infoBadge->setStyleSheet("font-size: 11px; color: #059669; font-weight: 500;");
-    infoBadge->setWordWrap(true);
-    infoBadge->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    cardLayout->addWidget(infoBadge);
+    vocabInputEdit_ = new QLineEdit(addCard);
+    vocabInputEdit_->setPlaceholderText(tr("Enter a word, name, or acronym (comma-separated supported)..."));
+    connect(vocabInputEdit_, &QLineEdit::returnPressed, this, &SettingsDialog::onAddVocabularyClicked);
+    addRow->addWidget(vocabInputEdit_, 1);
 
-    layout->addWidget(card, 1);
+    auto* addBtn = new QPushButton(tr("Add Word"), addCard);
+    addBtn->setObjectName("primaryBtn");
+    addBtn->setCursor(Qt::PointingHandCursor);
+    addBtn->setMinimumHeight(34);
+    connect(addBtn, &QPushButton::clicked, this, &SettingsDialog::onAddVocabularyClicked);
+    addRow->addWidget(addBtn);
+
+    addCardLayout->addLayout(addRow);
+    layout->addWidget(addCard);
+
+    // Card 2: Saved Words Chip Cloud
+    auto* wordsCard = createSettingCard();
+    wordsCard->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Expanding);
+    auto* wordsCardLayout = new QVBoxLayout(wordsCard);
+    wordsCardLayout->setContentsMargins(16, 15, 16, 16);
+    wordsCardLayout->setSpacing(12);
+
+    auto* topBar = new QHBoxLayout();
+    topBar->setSpacing(10);
+
+    auto* savedTitle = new QLabel(tr("Saved Words"), wordsCard);
+    savedTitle->setObjectName("settingRowTitle");
+    topBar->addWidget(savedTitle);
+
+    vocabCountBadge_ = new QLabel(tr("0 words"), wordsCard);
+    topBar->addWidget(vocabCountBadge_);
+
+    topBar->addStretch(1);
+
+    vocabFilterEdit_ = new QLineEdit(wordsCard);
+    vocabFilterEdit_->setPlaceholderText(tr("Filter words..."));
+    vocabFilterEdit_->setFixedWidth(180);
+    connect(vocabFilterEdit_, &QLineEdit::textChanged, this, [this]() {
+        rebuildVocabularyChips();
+    });
+    topBar->addWidget(vocabFilterEdit_);
+
+    vocabClearBtn_ = new QPushButton(tr("Clear All"), wordsCard);
+    vocabClearBtn_->setObjectName("subtleLinkBtn");
+    vocabClearBtn_->setCursor(Qt::PointingHandCursor);
+    connect(vocabClearBtn_, &QPushButton::clicked, this, &SettingsDialog::onClearVocabularyClicked);
+    topBar->addWidget(vocabClearBtn_);
+
+    wordsCardLayout->addLayout(topBar);
+
+    auto* divider = new QFrame(wordsCard);
+    divider->setObjectName("settingRowDivider");
+    divider->setFrameShape(QFrame::HLine);
+    divider->setFrameShadow(QFrame::Plain);
+    wordsCardLayout->addWidget(divider);
+
+    vocabChipsHost_ = new QWidget(wordsCard);
+    vocabChipsHost_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    vocabFlowLayout_ = new InlineFlowLayout(vocabChipsHost_, 2, 8, 8);
+    vocabChipsHost_->setLayout(vocabFlowLayout_);
+    wordsCardLayout->addWidget(vocabChipsHost_);
+
+    vocabEmptyLabel_ = new QLabel(wordsCard);
+    vocabEmptyLabel_->setObjectName("settingRowSubtitle");
+    vocabEmptyLabel_->setAlignment(Qt::AlignCenter);
+    vocabEmptyLabel_->setWordWrap(true);
+    vocabEmptyLabel_->setContentsMargins(16, 28, 16, 28);
+    wordsCardLayout->addWidget(vocabEmptyLabel_);
+
+    wordsCardLayout->addStretch(1);
+    layout->addWidget(wordsCard, 1);
+
+    // Card 3: Built-in Dictionary Summary Strip
+    auto* infoCard = createSettingCard();
+    auto* infoRow = new QHBoxLayout(infoCard);
+    infoRow->setContentsMargins(16, 12, 16, 12);
+    infoRow->setSpacing(12);
+    infoRow->addWidget(createIconBadge(IconType::Book));
+
+    auto* infoText = new QLabel(tr("82,900+ English words, 243K contextual bigrams, 250+ brands & acronyms, and 180+ slang terms are already built in."), infoCard);
+    infoText->setObjectName("settingRowSubtitle");
+    infoText->setWordWrap(true);
+    infoText->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    infoRow->addWidget(infoText, 1);
+    layout->addWidget(infoCard);
+
+    rebuildVocabularyChips();
     return wrapInPageScrollArea(content);
 }
 
+void SettingsDialog::addVocabularyWords(const QString& rawInput) {
+    QStringList parts = rawInput.split(QRegularExpression("[,\\n]+"), Qt::SkipEmptyParts);
+    bool changed = false;
+    for (const QString& raw : parts) {
+        QString cleaned = raw.trimmed();
+        if (cleaned.isEmpty()) continue;
+        bool exists = false;
+        for (const QString& existing : vocabularyWords_) {
+            if (existing.compare(cleaned, Qt::CaseInsensitive) == 0) {
+                exists = true;
+                break;
+            }
+        }
+        if (!exists) {
+            vocabularyWords_.push_back(cleaned);
+            changed = true;
+        }
+    }
+    if (changed) {
+        rebuildVocabularyChips();
+        saveToConfig();
+    }
+}
+
+void SettingsDialog::removeVocabularyWord(const QString& word) {
+    int removed = 0;
+    for (int i = vocabularyWords_.size() - 1; i >= 0; --i) {
+        if (vocabularyWords_[i].compare(word, Qt::CaseInsensitive) == 0) {
+            vocabularyWords_.removeAt(i);
+            ++removed;
+        }
+    }
+    if (removed > 0) {
+        rebuildVocabularyChips();
+        saveToConfig();
+    }
+}
+
+void SettingsDialog::onAddVocabularyClicked() {
+    if (!vocabInputEdit_) return;
+    QString raw = vocabInputEdit_->text();
+    if (raw.trimmed().isEmpty()) return;
+    addVocabularyWords(raw);
+    vocabInputEdit_->clear();
+}
+
+void SettingsDialog::onClearVocabularyClicked() {
+    if (vocabularyWords_.isEmpty()) return;
+    vocabularyWords_.clear();
+    rebuildVocabularyChips();
+    saveToConfig();
+}
+
+void SettingsDialog::rebuildVocabularyChips() {
+    if (!vocabFlowLayout_ || !vocabChipsHost_) return;
+
+    while (QLayoutItem* item = vocabFlowLayout_->takeAt(0)) {
+        if (QWidget* w = item->widget()) {
+            w->deleteLater();
+        }
+        delete item;
+    }
+
+    const QString filter = vocabFilterEdit_ ? vocabFilterEdit_->text().trimmed().toLower() : QString();
+    int visibleCount = 0;
+
+    for (const QString& word : vocabularyWords_) {
+        if (!filter.isEmpty() && !word.toLower().contains(filter)) {
+            continue;
+        }
+        auto* chip = new QFrame(vocabChipsHost_);
+        chip->setObjectName("vocabChip");
+        auto* chipLayout = new QHBoxLayout(chip);
+        chipLayout->setContentsMargins(11, 5, 6, 5);
+        chipLayout->setSpacing(6);
+
+        auto* lbl = new QLabel(word, chip);
+        lbl->setObjectName("vocabChipLabel");
+        chipLayout->addWidget(lbl);
+
+        auto* removeBtn = new QPushButton(QString::fromUtf8("\xC3\x97"), chip);
+        removeBtn->setObjectName("vocabChipRemoveBtn");
+        removeBtn->setFixedSize(18, 18);
+        removeBtn->setCursor(Qt::PointingHandCursor);
+        removeBtn->setToolTip(tr("Remove '%1'").arg(word));
+        connect(removeBtn, &QPushButton::clicked, this, [this, word]() {
+            removeVocabularyWord(word);
+        });
+        chipLayout->addWidget(removeBtn);
+
+        vocabFlowLayout_->addWidget(chip);
+        ++visibleCount;
+    }
+
+    if (vocabCountBadge_) {
+        const int total = vocabularyWords_.size();
+        vocabCountBadge_->setText(total == 1 ? tr("1 word") : tr("%1 words").arg(total));
+    }
+    if (vocabClearBtn_) {
+        vocabClearBtn_->setVisible(!vocabularyWords_.isEmpty());
+    }
+    if (vocabEmptyLabel_) {
+        if (vocabularyWords_.isEmpty()) {
+            static const char* kShortLabels[] = {"⌘⌥⇧D", "⌘⌥⇧I", "⌘⇧D", "⌥⇧D", "⌃⌥D", "⌘⌥D"};
+            int idx = addWordHotkeyCombo_ ? std::clamp(addWordHotkeyCombo_->currentIndex(), 0, 5) : 0;
+            vocabEmptyLabel_->setText(
+                tr("No custom words added yet.\nType a word above, or highlight any word in any app and press %1.")
+                    .arg(QString::fromUtf8(kShortLabels[idx]))
+            );
+            vocabEmptyLabel_->setVisible(true);
+            vocabChipsHost_->setVisible(false);
+        } else if (visibleCount == 0) {
+            vocabEmptyLabel_->setText(tr("No saved words match your filter."));
+            vocabEmptyLabel_->setVisible(true);
+            vocabChipsHost_->setVisible(false);
+        } else {
+            vocabEmptyLabel_->setVisible(false);
+            vocabChipsHost_->setVisible(true);
+        }
+    }
+    vocabChipsHost_->adjustSize();
+}
+
 // ============================================================================
-// Page 5: Excluded Applications
+// Page 5: Excluded Applications (Interactive App List + Toggle Switches)
 // ============================================================================
 QWidget* SettingsDialog::createExcludedAppsPage() {
     auto* content = new QWidget();
     auto* layout = new QVBoxLayout(content);
-    layout->setContentsMargins(28, 28, 28, 28);
-    layout->setSpacing(16);
+    layout->setContentsMargins(28, 26, 28, 28);
+    layout->setSpacing(14);
 
+    auto* headerCol = new QVBoxLayout();
+    headerCol->setSpacing(2);
+    auto* headerRow = new QHBoxLayout();
     auto* header = new QLabel(tr("Excluded Apps"), content);
     header->setObjectName("pageHeader");
-    layout->addWidget(header);
+    headerRow->addWidget(header);
+    headerRow->addSpacing(8);
 
-    auto* card = createSettingCard();
-    card->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Expanding);
-    auto* cardLayout = new QVBoxLayout(card);
-    cardLayout->setContentsMargins(16, 16, 16, 16);
-    cardLayout->setSpacing(10);
+    excludedSummaryBadge_ = new QLabel(tr("0 excluded"), content);
+    headerRow->addWidget(excludedSummaryBadge_, 0, Qt::AlignVCenter);
+    headerRow->addStretch();
+    headerCol->addLayout(headerRow);
 
-    auto* titleLabel = new QLabel(tr("Autocorrect Disabled Applications"), card);
-    titleLabel->setObjectName("settingRowTitle");
-    titleLabel->setWordWrap(true);
-    titleLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    cardLayout->addWidget(titleLabel);
+    auto* subHeader = new QLabel(tr("Turn on a switch to pause Autocorrect or hide Ghost Text inside that application."), content);
+    subHeader->setObjectName("pageSubtitle");
+    headerCol->addWidget(subHeader);
+    layout->addLayout(headerCol);
 
-    auto* subLabel = new QLabel(tr("Inline pauses typo autocorrection when typing in these applications (enter bundle identifiers or application names)."), card);
-    subLabel->setObjectName("settingRowSubtitle");
-    subLabel->setWordWrap(true);
-    subLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    cardLayout->addWidget(subLabel);
+    // Row 1: Search bar + Add App button (always fits cleanly at any width)
+    auto* searchRow = new QHBoxLayout();
+    searchRow->setSpacing(10);
 
-    disabledAppsEdit_ = new QPlainTextEdit(card);
-    disabledAppsEdit_->setPlaceholderText(tr("com.apple.Terminal\ncom.googlecode.iterm2\ncom.microsoft.VSCode\ncom.apple.dt.Xcode"));
-    disabledAppsEdit_->setMinimumHeight(110);
-    disabledAppsEdit_->setLineWrapMode(QPlainTextEdit::WidgetWidth);
-    disabledAppsEdit_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
-    connect(disabledAppsEdit_, &QPlainTextEdit::textChanged, this, &SettingsDialog::saveToConfig);
-    cardLayout->addWidget(disabledAppsEdit_, 1);
+    appSearchEdit_ = new QLineEdit(content);
+    appSearchEdit_->setPlaceholderText(tr("Search installed macOS apps..."));
+    appSearchEdit_->setMinimumWidth(140);
+    connect(appSearchEdit_, &QLineEdit::textChanged, this, [this]() {
+        rebuildExcludedAppsRows();
+    });
+    searchRow->addWidget(appSearchEdit_, 1);
 
-    layout->addWidget(card, 1);
+    auto* browseBtn = new QPushButton(tr("Add App..."), content);
+    browseBtn->setObjectName("primaryBtn");
+    browseBtn->setCursor(Qt::PointingHandCursor);
+    browseBtn->setMinimumHeight(34);
+    connect(browseBtn, &QPushButton::clicked, this, &SettingsDialog::onBrowseAppToExclude);
+    searchRow->addWidget(browseBtn);
+    layout->addLayout(searchRow);
 
-    auto* ghostCard = createSettingCard();
-    ghostCard->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Expanding);
-    auto* ghostCardLayout = new QVBoxLayout(ghostCard);
-    ghostCardLayout->setContentsMargins(16, 16, 16, 16);
-    ghostCardLayout->setSpacing(10);
+    // Row 2: Filter Pills
+    auto* filterRow = new QHBoxLayout();
+    filterRow->setSpacing(8);
 
-    auto* ghostTitleLabel = new QLabel(tr("Ghost Text Disabled Applications"), ghostCard);
-    ghostTitleLabel->setObjectName("settingRowTitle");
-    ghostTitleLabel->setWordWrap(true);
-    ghostTitleLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    ghostCardLayout->addWidget(ghostTitleLabel);
+    appFilterAllBtn_ = new QPushButton(tr("All Apps"), content);
+    appFilterAllBtn_->setCursor(Qt::PointingHandCursor);
+    connect(appFilterAllBtn_, &QPushButton::clicked, this, [this]() {
+        appFilterMode_ = AppFilterMode::All;
+        updateAppFilterButtonStates();
+        rebuildExcludedAppsRows();
+    });
+    filterRow->addWidget(appFilterAllBtn_);
 
-    auto* ghostSubLabel = new QLabel(tr("Inline hides Ghost Text predictions in these apps so Tab always performs native shell or IDE completion."), ghostCard);
-    ghostSubLabel->setObjectName("settingRowSubtitle");
-    ghostSubLabel->setWordWrap(true);
-    ghostSubLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    ghostCardLayout->addWidget(ghostSubLabel);
+    appFilterExcludedBtn_ = new QPushButton(tr("Excluded"), content);
+    appFilterExcludedBtn_->setCursor(Qt::PointingHandCursor);
+    connect(appFilterExcludedBtn_, &QPushButton::clicked, this, [this]() {
+        appFilterMode_ = AppFilterMode::Excluded;
+        updateAppFilterButtonStates();
+        rebuildExcludedAppsRows();
+    });
+    filterRow->addWidget(appFilterExcludedBtn_);
 
-    ghostDisabledAppsEdit_ = new QPlainTextEdit(ghostCard);
-    ghostDisabledAppsEdit_->setPlaceholderText(tr("com.apple.Terminal\ncom.googlecode.iterm2\ncom.microsoft.VSCode\ncom.todesktop.230313mzl4w4u92\ncom.apple.dt.Xcode"));
-    ghostDisabledAppsEdit_->setMinimumHeight(110);
-    ghostDisabledAppsEdit_->setLineWrapMode(QPlainTextEdit::WidgetWidth);
-    ghostDisabledAppsEdit_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
-    connect(ghostDisabledAppsEdit_, &QPlainTextEdit::textChanged, this, &SettingsDialog::saveToConfig);
-    ghostCardLayout->addWidget(ghostDisabledAppsEdit_, 1);
+    appFilterDevBtn_ = new QPushButton(tr("Developer"), content);
+    appFilterDevBtn_->setCursor(Qt::PointingHandCursor);
+    connect(appFilterDevBtn_, &QPushButton::clicked, this, [this]() {
+        appFilterMode_ = AppFilterMode::Developer;
+        updateAppFilterButtonStates();
+        rebuildExcludedAppsRows();
+    });
+    filterRow->addWidget(appFilterDevBtn_);
+    filterRow->addStretch(1);
 
-    layout->addWidget(ghostCard, 1);
+    layout->addLayout(filterRow);
+
+    // Main Interactive Apps Card
+    auto* appsCard = createSettingCard();
+    appsCard->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Expanding);
+    auto* appsCardLayout = new QVBoxLayout(appsCard);
+    appsCardLayout->setContentsMargins(0, 0, 0, 0);
+    appsCardLayout->setSpacing(0);
+
+    // Column Header Strip
+    auto* colHeader = new QFrame(appsCard);
+    colHeader->setObjectName("appTableHeader");
+    auto* colHeaderLayout = new QHBoxLayout(colHeader);
+    colHeaderLayout->setContentsMargins(16, 10, 16, 10);
+    colHeaderLayout->setSpacing(8);
+
+    auto* colApp = new QLabel(tr("APPLICATION"), colHeader);
+    colApp->setObjectName("appTableColLabel");
+    colHeaderLayout->addWidget(colApp, 1);
+
+    auto* colAuto = new QLabel(tr("SKIP AUTOCORRECT"), colHeader);
+    colAuto->setObjectName("appTableColLabel");
+    colAuto->setFixedWidth(130);
+    colAuto->setAlignment(Qt::AlignCenter);
+    colHeaderLayout->addWidget(colAuto);
+
+    auto* colGhost = new QLabel(tr("HIDE GHOST TEXT"), colHeader);
+    colGhost->setObjectName("appTableColLabel");
+    colGhost->setFixedWidth(120);
+    colGhost->setAlignment(Qt::AlignCenter);
+    colHeaderLayout->addWidget(colGhost);
+
+    appsCardLayout->addWidget(colHeader);
+
+    // Container for app toggle rows
+    appListContainer_ = new QWidget(appsCard);
+    auto* listVBox = new QVBoxLayout(appListContainer_);
+    listVBox->setContentsMargins(0, 0, 0, 0);
+    listVBox->setSpacing(0);
+    appsCardLayout->addWidget(appListContainer_);
+
+    layout->addWidget(appsCard);
+
+    // Collapsible Advanced Manual Bundle IDs Drawer
+    auto* drawerBar = new QHBoxLayout();
+    manualAppsToggleBtn_ = new QPushButton(tr("Show manual bundle identifiers"), content);
+    manualAppsToggleBtn_->setObjectName("subtleLinkBtn");
+    manualAppsToggleBtn_->setCursor(Qt::PointingHandCursor);
+    connect(manualAppsToggleBtn_, &QPushButton::clicked, this, [this]() {
+        if (!manualAppsDrawer_) return;
+        bool nextVisible = !manualAppsDrawer_->isVisible();
+        manualAppsDrawer_->setVisible(nextVisible);
+        manualAppsToggleBtn_->setText(nextVisible
+            ? tr("Hide manual bundle identifiers")
+            : tr("Show manual bundle identifiers"));
+    });
+    drawerBar->addWidget(manualAppsToggleBtn_);
+    drawerBar->addStretch();
+    layout->addLayout(drawerBar);
+
+    manualAppsDrawer_ = createSettingCard();
+    manualAppsDrawer_->setVisible(false);
+    auto* drawerLayout = new QVBoxLayout(manualAppsDrawer_);
+    drawerLayout->setContentsMargins(16, 14, 16, 14);
+    drawerLayout->setSpacing(10);
+
+    auto* autoManualTitle = new QLabel(tr("Autocorrect Disabled Bundle IDs (one per line)"), manualAppsDrawer_);
+    autoManualTitle->setObjectName("settingRowTitle");
+    drawerLayout->addWidget(autoManualTitle);
+
+    disabledAppsEdit_ = new QPlainTextEdit(manualAppsDrawer_);
+    disabledAppsEdit_->setPlaceholderText(tr("com.apple.Terminal\ncom.googlecode.iterm2\ncom.microsoft.VSCode"));
+    disabledAppsEdit_->setFixedHeight(86);
+    connect(disabledAppsEdit_, &QPlainTextEdit::textChanged, this, [this]() {
+        if (!isSyncingManualApps_ && !isLoadingConfig_) {
+            syncExcludedStateFromManualEditors();
+        }
+    });
+    drawerLayout->addWidget(disabledAppsEdit_);
+
+    auto* ghostManualTitle = new QLabel(tr("Ghost Text Disabled Bundle IDs (one per line)"), manualAppsDrawer_);
+    ghostManualTitle->setObjectName("settingRowTitle");
+    drawerLayout->addWidget(ghostManualTitle);
+
+    ghostDisabledAppsEdit_ = new QPlainTextEdit(manualAppsDrawer_);
+    ghostDisabledAppsEdit_->setPlaceholderText(tr("com.apple.Terminal\ncom.googlecode.iterm2\ndev.warp.Warp-Stable\ncom.mitchellh.ghostty"));
+    ghostDisabledAppsEdit_->setFixedHeight(86);
+    connect(ghostDisabledAppsEdit_, &QPlainTextEdit::textChanged, this, [this]() {
+        if (!isSyncingManualApps_ && !isLoadingConfig_) {
+            syncExcludedStateFromManualEditors();
+        }
+    });
+    drawerLayout->addWidget(ghostDisabledAppsEdit_);
+
+    layout->addWidget(manualAppsDrawer_);
+    layout->addStretch(1);
+
+    refreshInstalledAppsList();
+    updateAppFilterButtonStates();
     return wrapInPageScrollArea(content);
 }
 
+void SettingsDialog::updateAppFilterButtonStates() {
+    auto applyPill = [](QPushButton* btn, bool active) {
+        if (!btn) return;
+        btn->setObjectName(active ? "filterPillActive" : "filterPill");
+        btn->style()->unpolish(btn);
+        btn->style()->polish(btn);
+        btn->update();
+    };
+    applyPill(appFilterAllBtn_,      appFilterMode_ == AppFilterMode::All);
+    applyPill(appFilterExcludedBtn_, appFilterMode_ == AppFilterMode::Excluded);
+    applyPill(appFilterDevBtn_,      appFilterMode_ == AppFilterMode::Developer);
+}
+
+void SettingsDialog::refreshInstalledAppsList() {
+    discoveredApps_.clear();
+#if defined(__APPLE__) && !defined(BUILD_WINDOWS_PLATFORM)
+    for (const auto& app : enumerateInstalledApps()) {
+        AppListEntry entry;
+        entry.displayName = QString::fromStdString(app.displayName);
+        entry.bundleId = QString::fromStdString(app.bundleId);
+        entry.appPath = QString::fromStdString(app.appPath);
+        entry.isDeveloperApp = app.isDeveloperApp;
+        discoveredApps_.push_back(std::move(entry));
+    }
+#endif
+}
+
+void SettingsDialog::setAppExcluded(const QString& bundleId, bool excludeAutocorrect, bool excludeGhostText) {
+    const std::string bid = bundleId.trimmed().toStdString();
+    if (bid.empty()) return;
+    setEntryInList(disabledAppsList_, bid, excludeAutocorrect);
+    setEntryInList(ghostDisabledAppsList_, bid, excludeGhostText);
+    syncManualExcludedEditorsFromState();
+    updateExcludedSummaryLabel();
+    rebuildExcludedAppsRows();
+    saveToConfig();
+}
+
+void SettingsDialog::onBrowseAppToExclude() {
+    QString selected = QFileDialog::getOpenFileName(
+        this,
+        tr("Select macOS Application"),
+        "/Applications",
+        tr("Applications (*.app)")
+    );
+    if (selected.isEmpty()) return;
+
+#if defined(__APPLE__) && !defined(BUILD_WINDOWS_PLATFORM)
+    InstalledAppInfo info;
+    if (resolveAppBundleInfo(selected.toStdString(), info)) {
+        bool alreadyKnown = false;
+        for (const auto& existing : discoveredApps_) {
+            if (existing.bundleId.compare(QString::fromStdString(info.bundleId), Qt::CaseInsensitive) == 0) {
+                alreadyKnown = true;
+                break;
+            }
+        }
+        if (!alreadyKnown) {
+            AppListEntry entry;
+            entry.displayName = QString::fromStdString(info.displayName);
+            entry.bundleId = QString::fromStdString(info.bundleId);
+            entry.appPath = QString::fromStdString(info.appPath);
+            entry.isDeveloperApp = info.isDeveloperApp;
+            discoveredApps_.push_back(std::move(entry));
+        }
+        bool ghostAlready = containsCaseInsensitive(ghostDisabledAppsList_, info.bundleId);
+        setAppExcluded(QString::fromStdString(info.bundleId), true, ghostAlready);
+    }
+#endif
+}
+
+void SettingsDialog::updateExcludedSummaryLabel() {
+    if (!excludedSummaryBadge_) return;
+    std::unordered_set<std::string> uniqueExcluded;
+    for (const auto& s : disabledAppsList_) uniqueExcluded.insert(toLowerStd(s));
+    for (const auto& s : ghostDisabledAppsList_) uniqueExcluded.insert(toLowerStd(s));
+    const int count = static_cast<int>(uniqueExcluded.size());
+    excludedSummaryBadge_->setText(count == 1 ? tr("1 app configured") : tr("%1 apps configured").arg(count));
+}
+
+void SettingsDialog::syncManualExcludedEditorsFromState() {
+    isSyncingManualApps_ = true;
+    if (disabledAppsEdit_) {
+        QSignalBlocker b(disabledAppsEdit_);
+        QString text;
+        for (const auto& app : disabledAppsList_) {
+            text += QString::fromStdString(app) + "\n";
+        }
+        disabledAppsEdit_->setPlainText(text.trimmed());
+    }
+    if (ghostDisabledAppsEdit_) {
+        QSignalBlocker b(ghostDisabledAppsEdit_);
+        QString text;
+        for (const auto& app : ghostDisabledAppsList_) {
+            text += QString::fromStdString(app) + "\n";
+        }
+        ghostDisabledAppsEdit_->setPlainText(text.trimmed());
+    }
+    isSyncingManualApps_ = false;
+}
+
+void SettingsDialog::syncExcludedStateFromManualEditors() {
+    disabledAppsList_.clear();
+    if (disabledAppsEdit_) {
+        QStringList lines = disabledAppsEdit_->toPlainText().split('\n', Qt::SkipEmptyParts);
+        for (const QString& l : lines) {
+            QString t = l.trimmed();
+            if (!t.isEmpty()) setEntryInList(disabledAppsList_, t.toStdString(), true);
+        }
+    }
+    ghostDisabledAppsList_.clear();
+    if (ghostDisabledAppsEdit_) {
+        QStringList lines = ghostDisabledAppsEdit_->toPlainText().split('\n', Qt::SkipEmptyParts);
+        for (const QString& l : lines) {
+            QString t = l.trimmed();
+            if (!t.isEmpty()) setEntryInList(ghostDisabledAppsList_, t.toStdString(), true);
+        }
+    }
+    updateExcludedSummaryLabel();
+    rebuildExcludedAppsRows();
+    saveToConfig();
+}
+
+void SettingsDialog::rebuildExcludedAppsRows() {
+    if (!appListContainer_) return;
+    auto* listLayout = qobject_cast<QVBoxLayout*>(appListContainer_->layout());
+    if (!listLayout) return;
+
+    while (QLayoutItem* item = listLayout->takeAt(0)) {
+        if (QWidget* w = item->widget()) {
+            w->deleteLater();
+        }
+        delete item;
+    }
+
+    // Build combined list: discovered macOS apps + any custom configured bundle IDs not found on disk
+    std::vector<AppListEntry> merged = discoveredApps_;
+    std::unordered_set<std::string> knownLower;
+    for (const auto& e : merged) {
+        knownLower.insert(toLowerStd(e.bundleId.toStdString()));
+    }
+
+    auto ensureConfiguredEntry = [&](const std::string& rawId) {
+        std::string low = toLowerStd(rawId);
+        if (low.empty() || knownLower.count(low)) return;
+        knownLower.insert(low);
+        AppListEntry synth;
+        synth.bundleId = QString::fromStdString(rawId);
+        QStringList parts = synth.bundleId.split('.', Qt::SkipEmptyParts);
+        synth.displayName = parts.isEmpty() ? synth.bundleId : parts.last();
+        synth.isDeveloperApp = (low.find("terminal") != std::string::npos ||
+                                low.find("iterm") != std::string::npos ||
+                                low.find("warp") != std::string::npos ||
+                                low.find("ghostty") != std::string::npos ||
+                                low.find("vscode") != std::string::npos ||
+                                low.find("xcode") != std::string::npos ||
+                                low.find("cursor") != std::string::npos);
+        merged.push_back(std::move(synth));
+    };
+    for (const auto& s : disabledAppsList_) ensureConfiguredEntry(s);
+    for (const auto& s : ghostDisabledAppsList_) ensureConfiguredEntry(s);
+
+    // Filter by query + filter pill
+    const QString query = appSearchEdit_ ? appSearchEdit_->text().trimmed().toLower() : QString();
+    std::vector<AppListEntry> filtered;
+    filtered.reserve(merged.size());
+    for (const auto& e : merged) {
+        const std::string bid = e.bundleId.toStdString();
+        const bool autoOff  = containsCaseInsensitive(disabledAppsList_, bid);
+        const bool ghostOff = containsCaseInsensitive(ghostDisabledAppsList_, bid);
+
+        if (appFilterMode_ == AppFilterMode::Excluded && !autoOff && !ghostOff) continue;
+        if (appFilterMode_ == AppFilterMode::Developer && !e.isDeveloperApp) continue;
+        if (!query.isEmpty() &&
+            !e.displayName.toLower().contains(query) &&
+            !e.bundleId.toLower().contains(query)) {
+            continue;
+        }
+        filtered.push_back(e);
+    }
+
+    // Sort: currently excluded apps first, then developer apps, then alphabetical
+    std::stable_sort(filtered.begin(), filtered.end(), [&](const AppListEntry& a, const AppListEntry& b) {
+        const bool aExcl = containsCaseInsensitive(disabledAppsList_, a.bundleId.toStdString()) ||
+                           containsCaseInsensitive(ghostDisabledAppsList_, a.bundleId.toStdString());
+        const bool bExcl = containsCaseInsensitive(disabledAppsList_, b.bundleId.toStdString()) ||
+                           containsCaseInsensitive(ghostDisabledAppsList_, b.bundleId.toStdString());
+        if (aExcl != bExcl) return aExcl > bExcl;
+        if (a.isDeveloperApp != b.isDeveloperApp) return a.isDeveloperApp > b.isDeveloperApp;
+        return a.displayName.compare(b.displayName, Qt::CaseInsensitive) < 0;
+    });
+
+    if (filtered.empty()) {
+        auto* emptyLbl = new QLabel(
+            appFilterMode_ == AppFilterMode::Excluded
+                ? tr("No apps are currently excluded. Switch to 'All' or click 'Add App...' to choose apps.")
+                : tr("No matching macOS applications found."),
+            appListContainer_
+        );
+        emptyLbl->setObjectName("settingRowSubtitle");
+        emptyLbl->setAlignment(Qt::AlignCenter);
+        emptyLbl->setWordWrap(true);
+        emptyLbl->setContentsMargins(20, 28, 20, 28);
+        listLayout->addWidget(emptyLbl);
+        updateExcludedSummaryLabel();
+        return;
+    }
+
+    static QFileIconProvider iconProvider;
+
+    for (size_t i = 0; i < filtered.size(); ++i) {
+        const auto& app = filtered[i];
+        const std::string bidStd = app.bundleId.toStdString();
+        const bool autoExcluded  = containsCaseInsensitive(disabledAppsList_, bidStd);
+        const bool ghostExcluded = containsCaseInsensitive(ghostDisabledAppsList_, bidStd);
+
+        auto* row = new QWidget(appListContainer_);
+        auto* rowLayout = new QHBoxLayout(row);
+        rowLayout->setContentsMargins(16, 10, 16, 10);
+        rowLayout->setSpacing(8);
+
+        // Native macOS app icon (with clean vector fallback if app is not on disk)
+        if (!app.appPath.isEmpty() && QFileInfo::exists(app.appPath)) {
+            QIcon nativeIcon = iconProvider.icon(QFileInfo(app.appPath));
+            auto* iconLabel = new QLabel(row);
+            iconLabel->setFixedSize(30, 30);
+            iconLabel->setPixmap(nativeIcon.pixmap(30, 30));
+            rowLayout->addWidget(iconLabel);
+        } else {
+            rowLayout->addWidget(createIconBadge(app.isDeveloperApp ? IconType::Terminal : IconType::Laptop));
+        }
+
+        rowLayout->addSpacing(4);
+
+        // Display name + bundle ID (shrinkable so long bundle IDs never overflow horizontally)
+        auto* infoCol = new QVBoxLayout();
+        infoCol->setSpacing(1);
+        auto* nameLbl = new QLabel(app.displayName, row);
+        nameLbl->setObjectName("settingRowTitle");
+        nameLbl->setMinimumWidth(0);
+        nameLbl->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+        infoCol->addWidget(nameLbl);
+
+        auto* idLbl = new QLabel(app.bundleId, row);
+        idLbl->setObjectName("appRowBundleId");
+        idLbl->setMinimumWidth(0);
+        idLbl->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+        infoCol->addWidget(idLbl);
+        rowLayout->addLayout(infoCol, 1);
+
+        // Toggle 1: Skip Autocorrect
+        auto* autoWrap = new QWidget(row);
+        autoWrap->setFixedWidth(130);
+        auto* autoWrapLayout = new QHBoxLayout(autoWrap);
+        autoWrapLayout->setContentsMargins(0, 0, 0, 0);
+        autoWrapLayout->setAlignment(Qt::AlignCenter);
+        auto* autoToggle = new ToggleSwitch(autoWrap, true);
+        autoToggle->setChecked(autoExcluded);
+        connect(autoToggle, &QAbstractButton::toggled, this, [this, bidStd](bool checked) {
+            setEntryInList(disabledAppsList_, bidStd, checked);
+            syncManualExcludedEditorsFromState();
+            updateExcludedSummaryLabel();
+            saveToConfig();
+        });
+        autoWrapLayout->addWidget(autoToggle);
+        rowLayout->addWidget(autoWrap);
+
+        // Toggle 2: Hide Ghost Text
+        auto* ghostWrap = new QWidget(row);
+        ghostWrap->setFixedWidth(120);
+        auto* ghostWrapLayout = new QHBoxLayout(ghostWrap);
+        ghostWrapLayout->setContentsMargins(0, 0, 0, 0);
+        ghostWrapLayout->setAlignment(Qt::AlignCenter);
+        auto* ghostToggle = new ToggleSwitch(ghostWrap, true);
+        ghostToggle->setChecked(ghostExcluded);
+        connect(ghostToggle, &QAbstractButton::toggled, this, [this, bidStd](bool checked) {
+            setEntryInList(ghostDisabledAppsList_, bidStd, checked);
+            syncManualExcludedEditorsFromState();
+            updateExcludedSummaryLabel();
+            saveToConfig();
+        });
+        ghostWrapLayout->addWidget(ghostToggle);
+        rowLayout->addWidget(ghostWrap);
+
+        listLayout->addWidget(row);
+
+        if (i + 1 < filtered.size()) {
+            auto* divWrap = new QWidget(appListContainer_);
+            auto* divLayout = new QHBoxLayout(divWrap);
+            divLayout->setContentsMargins(16, 0, 16, 0);
+            auto* div = new QFrame(divWrap);
+            div->setObjectName("settingRowDivider");
+            div->setFrameShape(QFrame::HLine);
+            div->setFrameShadow(QFrame::Plain);
+            divLayout->addWidget(div);
+            listLayout->addWidget(divWrap);
+        }
+    }
+
+    updateExcludedSummaryLabel();
+}
+
 // ============================================================================
-// Page 5: Playground
+// Page 6: Playground
 // ============================================================================
 QWidget* SettingsDialog::createPlaygroundPage() {
     auto* content = new QWidget();
     auto* layout = new QVBoxLayout(content);
-    layout->setContentsMargins(28, 28, 28, 28);
-    layout->setSpacing(16);
+    layout->setContentsMargins(28, 26, 28, 28);
+    layout->setSpacing(15);
 
     auto* header = new QLabel(tr("Playground"), content);
     header->setObjectName("pageHeader");
@@ -1366,7 +2523,7 @@ QWidget* SettingsDialog::createPlaygroundPage() {
     testTitle->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     card1Layout->addWidget(testTitle);
 
-    auto* testSub = new QLabel(tr("Test typing 'og', 'whenI', 'twowords', 'brb', or 'teh' here to verify real-time corrections."), card1);
+    auto* testSub = new QLabel(tr("Try typing 'monday', 'ontario', 'IBM', 'Cofactor', 'gmail.com', 'whenI', or 'teh' to test live corrections."), card1);
     testSub->setObjectName("settingRowSubtitle");
     testSub->setWordWrap(true);
     testSub->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
@@ -1392,8 +2549,8 @@ QWidget* SettingsDialog::createPlaygroundPage() {
     logHeaderLayout->addStretch();
 
     auto* clearBtn = new QPushButton(tr("Clear"), card2);
-    clearBtn->setFixedWidth(64);
-    clearBtn->setStyleSheet("background-color: #F3F4F6; border: 1px solid #E5E7EB; border-radius: 6px; padding: 4px 8px; font-size: 11px; font-weight: 500; color: #374151;");
+    clearBtn->setCursor(Qt::PointingHandCursor);
+    clearBtn->setFixedWidth(68);
     connect(clearBtn, &QPushButton::clicked, this, [this]() {
         if (liveLogEdit_) liveLogEdit_->clear();
     });
@@ -1402,10 +2559,10 @@ QWidget* SettingsDialog::createPlaygroundPage() {
 
     liveLogEdit_ = new QPlainTextEdit(card2);
     liveLogEdit_->setReadOnly(true);
-    liveLogEdit_->setMinimumHeight(180);
+    liveLogEdit_->setMinimumHeight(190);
     liveLogEdit_->setLineWrapMode(QPlainTextEdit::WidgetWidth);
     liveLogEdit_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
-    liveLogEdit_->setStyleSheet("background-color: #111827; color: #34D399; font-family: Menlo, Monaco, monospace; font-size: 11px; border-radius: 8px; padding: 8px;");
+    liveLogEdit_->setStyleSheet("background-color: #111827; color: #4ADE80; font-family: Menlo, Monaco, monospace; font-size: 11.5px; border: 1px solid #1F2937; border-radius: 8px; padding: 10px;");
     card2Layout->addWidget(liveLogEdit_, 1);
     layout->addWidget(card2, 1);
 
@@ -1413,13 +2570,13 @@ QWidget* SettingsDialog::createPlaygroundPage() {
 }
 
 // ============================================================================
-// Page 6: Permissions & Health
+// Page 7: Permissions & Health
 // ============================================================================
 QWidget* SettingsDialog::createPermissionsPage() {
     auto* content = new QWidget();
     auto* layout = new QVBoxLayout(content);
-    layout->setContentsMargins(28, 28, 28, 28);
-    layout->setSpacing(16);
+    layout->setContentsMargins(28, 26, 28, 28);
+    layout->setSpacing(15);
 
     auto* header = new QLabel(tr("Permissions & Health"), content);
     header->setObjectName("pageHeader");
@@ -1440,6 +2597,7 @@ QWidget* SettingsDialog::createPermissionsPage() {
     axRightLayout->setSpacing(8);
     axStatusBadge_ = new QLabel(tr("Checking..."), axRight);
     axActionBtn_ = new QPushButton(tr("Open Settings"), axRight);
+    axActionBtn_->setCursor(Qt::PointingHandCursor);
     connect(axActionBtn_, &QPushButton::clicked, this, &SettingsDialog::onOpenAccessibilitySettings);
     axRightLayout->addWidget(axStatusBadge_);
     axRightLayout->addWidget(axActionBtn_);
@@ -1451,6 +2609,7 @@ QWidget* SettingsDialog::createPermissionsPage() {
     imRightLayout->setSpacing(8);
     imStatusBadge_ = new QLabel(tr("Checking..."), imRight);
     imActionBtn_ = new QPushButton(tr("Open Settings"), imRight);
+    imActionBtn_->setCursor(Qt::PointingHandCursor);
     connect(imActionBtn_, &QPushButton::clicked, this, &SettingsDialog::onOpenInputMonitoringSettings);
     imRightLayout->addWidget(imStatusBadge_);
     imRightLayout->addWidget(imActionBtn_);
@@ -1467,15 +2626,12 @@ QWidget* SettingsDialog::createPermissionsPage() {
     card2Layout->setSpacing(0);
 
     engineStatusBadge_ = new QLabel(tr("Active"), card2);
-    engineStatusBadge_->setStyleSheet("background-color: #DCFCE7; color: #166534; font-size: 11px; font-weight: 700; border-radius: 6px; padding: 4px 8px;");
     card2Layout->addWidget(createSettingRow(IconType::Activity, tr("Background Event Hook"), tr("Native macOS CGEventTap pipeline state."), engineStatusBadge_, false));
 
     dictCountBadge_ = new QLabel(tr("82,946 terms"), card2);
-    dictCountBadge_->setStyleSheet("background-color: #E0E7FF; color: #3730A3; font-size: 11px; font-weight: 700; border-radius: 6px; padding: 4px 8px;");
     card2Layout->addWidget(createSettingRow(IconType::Database, tr("Active Dictionary"), tr("Total indexed unigrams and contextual bigrams in memory."), dictCountBadge_, false));
 
     predictorHealthBadge_ = new QLabel(tr("Ready"), card2);
-    predictorHealthBadge_->setStyleSheet("background-color: #DCFCE7; color: #166534; font-size: 11px; font-weight: 700; border-radius: 6px; padding: 4px 8px;");
     card2Layout->addWidget(createSettingRow(IconType::GhostText, tr("Ghost Text AI Helper"), tr("Bundled SmolLM2-135M neural language model health."), predictorHealthBadge_, true));
     layout->addWidget(card2);
 
@@ -1497,24 +2653,20 @@ void SettingsDialog::onOpenInputMonitoringSettings() {
 
 void SettingsDialog::refreshPermissions() {
 #if defined(__APPLE__) && !defined(BUILD_WINDOWS_PLATFORM)
-    bool ax = checkAccessibilityPermission(false);
-    bool im = checkInputMonitoringPermission();
+    axGranted_ = checkAccessibilityPermission(false);
+    imGranted_ = checkInputMonitoringPermission();
 
     if (axStatusBadge_) {
-        axStatusBadge_->setText(ax ? tr("Granted") : tr("Missing"));
-        axStatusBadge_->setStyleSheet(ax
-            ? "background-color: #DCFCE7; color: #166534; font-size: 11px; font-weight: 700; border-radius: 6px; padding: 4px 8px;"
-            : "background-color: #FEE2E2; color: #991B1B; font-size: 11px; font-weight: 700; border-radius: 6px; padding: 4px 8px;");
+        axStatusBadge_->setText(axGranted_ ? tr("Granted") : tr("Missing"));
+        applyStatusBadgeStyle(axStatusBadge_, axGranted_ ? BadgeTone::Success : BadgeTone::Danger);
     }
-    if (axActionBtn_) axActionBtn_->setVisible(!ax);
+    if (axActionBtn_) axActionBtn_->setVisible(!axGranted_);
 
     if (imStatusBadge_) {
-        imStatusBadge_->setText(im ? tr("Granted") : tr("Missing"));
-        imStatusBadge_->setStyleSheet(im
-            ? "background-color: #DCFCE7; color: #166534; font-size: 11px; font-weight: 700; border-radius: 6px; padding: 4px 8px;"
-            : "background-color: #FEE2E2; color: #991B1B; font-size: 11px; font-weight: 700; border-radius: 6px; padding: 4px 8px;");
+        imStatusBadge_->setText(imGranted_ ? tr("Granted") : tr("Missing"));
+        applyStatusBadgeStyle(imStatusBadge_, imGranted_ ? BadgeTone::Success : BadgeTone::Danger);
     }
-    if (imActionBtn_) imActionBtn_->setVisible(!im);
+    if (imActionBtn_) imActionBtn_->setVisible(!imGranted_);
 #endif
 }
 
@@ -1525,47 +2677,46 @@ void SettingsDialog::openWizard() {
 }
 
 void SettingsDialog::updateStatusInfo(bool hookRunning, size_t dictWords) {
+    statusInfoInitialized_ = true;
     hookRunning_ = hookRunning;
     dictWords_ = dictWords;
 
     if (engineStatusBadge_) {
         engineStatusBadge_->setText(hookRunning_ ? tr("Running") : tr("Stopped"));
-        engineStatusBadge_->setStyleSheet(hookRunning_
-            ? "background-color: #DCFCE7; color: #166534; font-size: 11px; font-weight: 700; border-radius: 6px; padding: 4px 8px;"
-            : "background-color: #FEE2E2; color: #991B1B; font-size: 11px; font-weight: 700; border-radius: 6px; padding: 4px 8px;");
+        applyStatusBadgeStyle(engineStatusBadge_, hookRunning_ ? BadgeTone::Success : BadgeTone::Danger);
     }
     if (dictCountBadge_) {
         dictCountBadge_->setText(QString("%1 words").arg(dictWords));
+        applyStatusBadgeStyle(dictCountBadge_, BadgeTone::Info);
     }
 }
 
 void SettingsDialog::updatePredictorInfo(bool modelAvailable, bool helperRunning, bool circuitTripped, bool lowPower, int64_t latencyMs) {
     QString statusText;
-    QString badgeStyle;
     if (!modelAvailable) {
         statusText = tr("N-Gram Mode (Model Not Bundled)");
-        badgeStyle = "background-color: #F3F4F6; color: #374151; font-size: 11px; font-weight: 700; border-radius: 6px; padding: 4px 8px;";
+        llmStatusTone_ = BadgeTone::Neutral;
     } else if (circuitTripped) {
         statusText = tr("Cooldown (N-Gram Fallback)");
-        badgeStyle = "background-color: #FEE2E2; color: #991B1B; font-size: 11px; font-weight: 700; border-radius: 6px; padding: 4px 8px;";
+        llmStatusTone_ = BadgeTone::Danger;
     } else if (lowPower) {
         statusText = tr("Paused (Battery Saver)");
-        badgeStyle = "background-color: #E0E7FF; color: #3730A3; font-size: 11px; font-weight: 700; border-radius: 6px; padding: 4px 8px;";
+        llmStatusTone_ = BadgeTone::Info;
     } else if (helperRunning) {
         statusText = tr("Active (SmolLM2-135M)");
-        badgeStyle = "background-color: #DCFCE7; color: #166534; font-size: 11px; font-weight: 700; border-radius: 6px; padding: 4px 8px;";
+        llmStatusTone_ = BadgeTone::Success;
     } else {
         statusText = tr("Ready (Standby)");
-        badgeStyle = "background-color: #DCFCE7; color: #166534; font-size: 11px; font-weight: 700; border-radius: 6px; padding: 4px 8px;";
+        llmStatusTone_ = BadgeTone::Success;
     }
 
     if (llmStatusBadge_) {
         llmStatusBadge_->setText(statusText);
-        llmStatusBadge_->setStyleSheet(badgeStyle);
+        applyStatusBadgeStyle(llmStatusBadge_, llmStatusTone_);
     }
     if (predictorHealthBadge_) {
         predictorHealthBadge_->setText(statusText);
-        predictorHealthBadge_->setStyleSheet(badgeStyle);
+        applyStatusBadgeStyle(predictorHealthBadge_, llmStatusTone_);
     }
     if (llmLatencyBadge_) {
         if (latencyMs > 0) {
@@ -1573,6 +2724,7 @@ void SettingsDialog::updatePredictorInfo(bool modelAvailable, bool helperRunning
         } else {
             llmLatencyBadge_->setText(tr("< 1 ms (N-Gram) / ~15 ms (Neural)"));
         }
+        applyStatusBadgeStyle(llmLatencyBadge_, BadgeTone::Info);
     }
 }
 
@@ -1617,13 +2769,9 @@ void SettingsDialog::loadFromConfig() {
     if (predictionLengthCombo_) predictionLengthCombo_->setCurrentIndex(predictionLengthToIndex(cfg.predictionLength));
     if (ghostStyleCombo_) ghostStyleCombo_->setCurrentIndex(ghostStyleToIndex(cfg.ghostStyle));
 
-    auto themeMode = (cfg.appTheme == 1) ? ThemePreviewCard::ThemeMode::Light
-                   : (cfg.appTheme == 2) ? ThemePreviewCard::ThemeMode::Dark
-                   : ThemePreviewCard::ThemeMode::System;
-    currentTheme_ = themeMode;
-    if (systemThemeCard_) systemThemeCard_->setSelected(themeMode == ThemePreviewCard::ThemeMode::System);
-    if (lightThemeCard_) lightThemeCard_->setSelected(themeMode == ThemePreviewCard::ThemeMode::Light);
-    if (darkThemeCard_) darkThemeCard_->setSelected(themeMode == ThemePreviewCard::ThemeMode::Dark);
+    auto themeMode = (cfg.appTheme == 2) ? ThemePreviewCard::ThemeMode::Dark
+                   : (cfg.appTheme == 0) ? ThemePreviewCard::ThemeMode::System
+                   : ThemePreviewCard::ThemeMode::Light;
     applyTheme(themeMode);
 
     if (sensitivityCombo_) {
@@ -1639,29 +2787,17 @@ void SettingsDialog::loadFromConfig() {
         addWordHotkeyCombo_->setCurrentIndex(std::clamp(cfg.addWordHotkeyIndex, 0, 5));
     }
 
-    if (ignoreWordsEdit_) {
-        QString text;
-        for (const auto& w : cfg.ignoreWords) {
-            text += QString::fromStdString(w) + "\n";
-        }
-        ignoreWordsEdit_->setPlainText(text.trimmed());
+    vocabularyWords_.clear();
+    for (const auto& w : cfg.ignoreWords) {
+        QString qw = QString::fromStdString(w).trimmed();
+        if (!qw.isEmpty()) vocabularyWords_.push_back(qw);
     }
+    rebuildVocabularyChips();
 
-    if (disabledAppsEdit_) {
-        QString text;
-        for (const auto& app : cfg.disabledApps) {
-            text += QString::fromStdString(app) + "\n";
-        }
-        disabledAppsEdit_->setPlainText(text.trimmed());
-    }
-
-    if (ghostDisabledAppsEdit_) {
-        QString text;
-        for (const auto& app : cfg.ghostDisabledApps) {
-            text += QString::fromStdString(app) + "\n";
-        }
-        ghostDisabledAppsEdit_->setPlainText(text.trimmed());
-    }
+    disabledAppsList_ = cfg.disabledApps;
+    ghostDisabledAppsList_ = cfg.ghostDisabledApps;
+    syncManualExcludedEditorsFromState();
+    rebuildExcludedAppsRows();
 
     isLoadingConfig_ = false;
     refreshPermissions();
@@ -1698,38 +2834,16 @@ void SettingsDialog::saveToConfig() {
         cfg.maxDictionaryEditDistance = (editDistanceCombo_->currentIndex() == 0) ? 1 : 2;
     }
 
-    if (ignoreWordsEdit_) {
-        cfg.ignoreWords.clear();
-        QStringList lines = ignoreWordsEdit_->toPlainText().split(QRegularExpression("[,\n]"), Qt::SkipEmptyParts);
-        for (const auto& l : lines) {
-            QString trimmed = l.trimmed();
-            if (!trimmed.isEmpty()) {
-                cfg.ignoreWords.push_back(trimmed.toStdString());
-            }
+    cfg.ignoreWords.clear();
+    for (const QString& w : vocabularyWords_) {
+        QString trimmed = w.trimmed();
+        if (!trimmed.isEmpty()) {
+            cfg.ignoreWords.push_back(trimmed.toStdString());
         }
     }
 
-    if (disabledAppsEdit_) {
-        cfg.disabledApps.clear();
-        QStringList lines = disabledAppsEdit_->toPlainText().split('\n', Qt::SkipEmptyParts);
-        for (const auto& l : lines) {
-            QString trimmed = l.trimmed();
-            if (!trimmed.isEmpty()) {
-                cfg.disabledApps.push_back(trimmed.toStdString());
-            }
-        }
-    }
-
-    if (ghostDisabledAppsEdit_) {
-        cfg.ghostDisabledApps.clear();
-        QStringList lines = ghostDisabledAppsEdit_->toPlainText().split('\n', Qt::SkipEmptyParts);
-        for (const auto& l : lines) {
-            QString trimmed = l.trimmed();
-            if (!trimmed.isEmpty()) {
-                cfg.ghostDisabledApps.push_back(trimmed.toStdString());
-            }
-        }
-    }
+    cfg.disabledApps = disabledAppsList_;
+    cfg.ghostDisabledApps = ghostDisabledAppsList_;
 
 #if defined(__APPLE__) && !defined(BUILD_WINDOWS_PLATFORM)
     setLaunchAtLogin(cfg.launchAtLogin);

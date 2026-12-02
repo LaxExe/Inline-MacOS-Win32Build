@@ -3,6 +3,9 @@
 #include "gui/settings_dialog.h"
 #include "gui/permission_dialog.h"
 #include <QApplication>
+#include <QDir>
+#include <fstream>
+#include "core/config/config_json.h"
 
 TEST(SettingsBinding, AggressivenessSliderMapsToUnitRange) {
     EXPECT_FLOAT_EQ(sliderPositionToAggressiveness(0),   0.0f);
@@ -18,13 +21,14 @@ TEST(SettingsBinding, PredictionLengthEnumRoundTrips) {
     EXPECT_EQ(predictionLengthToIndex(AppConfig::PredictionLength::SingleWord), 3);
 }
 
-TEST(SettingsBinding, DefaultAppConfigHasTogglesEnabled) {
+TEST(SettingsBinding, DefaultAppConfigHasTogglesEnabledAndLightTheme) {
     AppConfig cfg;
     EXPECT_TRUE(cfg.masterEnabled);
     EXPECT_TRUE(cfg.singleKeyUndoEnabled);
     EXPECT_TRUE(cfg.splitRunTogetherWords);
     EXPECT_TRUE(cfg.sentenceCorrectionEnabled);
     EXPECT_TRUE(cfg.launchAtLogin);
+    EXPECT_EQ(cfg.appTheme, 1); // Defaults to Light Mode
     EXPECT_FALSE(cfg.ghostTextEnabled); // Ghost Text is disabled by default (beta feature under testing)
     EXPECT_EQ(cfg.onboardingVersion, 3);
     EXPECT_TRUE(cfg.smartPredictionsEnabled);
@@ -54,7 +58,6 @@ TEST(SettingsBinding, ToggleSwitchVisuallyReflectsOnState) {
     ToggleSwitch toggle;
     toggle.setChecked(true);
     EXPECT_TRUE(toggle.isChecked());
-    // offset must be 1.0 so that paintEvent renders the green ON background and knob to the right
     EXPECT_DOUBLE_EQ(toggle.offset(), 1.0);
 
     toggle.setChecked(false);
@@ -73,28 +76,91 @@ TEST(SettingsBinding, PermissionDialogHasThreeCleanSlides) {
 
     EXPECT_EQ(PermissionDialog::kSlideCount, 3);
     PermissionDialog dlg(nullptr, 0);
-    dlg.resize(700, 520);
+    dlg.resize(720, 600);
+
+    const QString outDir = QDir::tempPath() + "/inline_ui_verify";
+    QDir().mkpath(outDir);
 
     for (int step = 0; step < 3; ++step) {
         dlg.setCurrentSlide(step);
         QPixmap pixmap(dlg.size());
         dlg.render(&pixmap);
         EXPECT_FALSE(pixmap.isNull());
-
-        std::string path = "/Users/lakshman/.gemini/antigravity/brain/2d6cc60c-ccaf-47cd-ae08-05516b88a5b5/slide_" + std::to_string(step) + ".png";
-        pixmap.save(QString::fromStdString(path), "PNG");
+        pixmap.save(outDir + QString("/slide_%1.png").arg(step), "PNG");
     }
 
-    // Also verify Dark Mode
     dlg.toggleTheme();
     for (int step = 0; step < 3; ++step) {
         dlg.setCurrentSlide(step);
         QPixmap pixmap(dlg.size());
         dlg.render(&pixmap);
         EXPECT_FALSE(pixmap.isNull());
+        pixmap.save(outDir + QString("/slide_%1_dark.png").arg(step), "PNG");
+    }
+}
 
-        std::string path = "/Users/lakshman/.gemini/antigravity/brain/2d6cc60c-ccaf-47cd-ae08-05516b88a5b5/slide_" + std::to_string(step) + "_dark.png";
-        pixmap.save(QString::fromStdString(path), "PNG");
+TEST(SettingsBinding, SettingsDialogTitleVocabularyAndExcludedAppsWorkCleanly) {
+    int argc = 0;
+    char* argv[] = {nullptr};
+    QApplication* app = qobject_cast<QApplication*>(QCoreApplication::instance());
+    std::unique_ptr<QApplication> ownedApp;
+    if (!app) {
+        ownedApp = std::make_unique<QApplication>(argc, argv);
+    }
+
+    // Backup real config file on disk so test leaves user settings untouched
+    const std::string cfgPath = getDefaultConfigPath();
+    bool hadDiskConfig = false;
+    std::string origDiskJson;
+    {
+        std::ifstream in(cfgPath);
+        if (in.is_open()) {
+            hadDiskConfig = true;
+            origDiskJson.assign((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        }
+    }
+    AppConfig savedCfg;
+    {
+        std::lock_guard<std::mutex> lock(configMutex);
+        savedCfg = sharedConfig;
+    }
+
+    SettingsDialog dlg;
+    EXPECT_EQ(dlg.windowTitle(), QString("Inline Settings"));
+
+    // Verify vocabulary add/dedupe/remove
+    const QString sentinelWord = "InlineUnitTestWordXYZ";
+    dlg.addVocabularyWords(sentinelWord + ", " + sentinelWord);
+    EXPECT_TRUE(dlg.vocabularyWords().contains(sentinelWord));
+    int countMatches = 0;
+    for (const QString& w : dlg.vocabularyWords()) {
+        if (w.compare(sentinelWord, Qt::CaseInsensitive) == 0) ++countMatches;
+    }
+    EXPECT_EQ(countMatches, 1);
+
+    dlg.removeVocabularyWord(sentinelWord);
+    EXPECT_FALSE(dlg.vocabularyWords().contains(sentinelWord));
+
+    // Verify excluded app toggle helper
+    const QString testBundle = "com.example.InlineTestApp";
+    dlg.setAppExcluded(testBundle, true, true);
+    {
+        std::lock_guard<std::mutex> lock(configMutex);
+        bool foundAuto = std::find(sharedConfig.disabledApps.begin(), sharedConfig.disabledApps.end(), testBundle.toStdString()) != sharedConfig.disabledApps.end();
+        bool foundGhost = std::find(sharedConfig.ghostDisabledApps.begin(), sharedConfig.ghostDisabledApps.end(), testBundle.toStdString()) != sharedConfig.ghostDisabledApps.end();
+        EXPECT_TRUE(foundAuto);
+        EXPECT_TRUE(foundGhost);
+    }
+    dlg.setAppExcluded(testBundle, false, false);
+
+    // Restore original config cleanly
+    {
+        std::lock_guard<std::mutex> lock(configMutex);
+        sharedConfig = savedCfg;
+    }
+    if (hadDiskConfig) {
+        std::ofstream out(cfgPath, std::ios::trunc);
+        out << origDiskJson;
     }
 }
 
@@ -108,25 +174,25 @@ TEST(SettingsBinding, SettingsDialogRendersWithoutWidthSpillover) {
     }
 
     SettingsDialog dlg;
-    dlg.resize(840, 620);
+    dlg.resize(880, 640);
 
-    // Test pages: 0 (General), 1 (Typing Engine), 3 (Appearance), 4 (Vocabulary), 5 (Excluded Apps)
-    std::vector<int> pagesToTest = {0, 1, 3, 4, 5};
+    const QString outDir = QDir::tempPath() + "/inline_ui_verify";
+    QDir().mkpath(outDir);
+
+    std::vector<int> pagesToTest = {0, 1, 2, 3, 4, 5, 7};
     for (int page : pagesToTest) {
         dlg.setThemeMode(ThemePreviewCard::ThemeMode::Light);
         dlg.setPage(page);
         QPixmap lightPx(dlg.size());
         dlg.render(&lightPx);
         EXPECT_FALSE(lightPx.isNull());
-        std::string lPath = "/Users/lakshman/.gemini/antigravity/brain/2d6cc60c-ccaf-47cd-ae08-05516b88a5b5/settings_page_" + std::to_string(page) + "_light.png";
-        lightPx.save(QString::fromStdString(lPath), "PNG");
+        lightPx.save(outDir + QString("/settings_page_%1_light.png").arg(page), "PNG");
 
         dlg.setThemeMode(ThemePreviewCard::ThemeMode::Dark);
         dlg.setPage(page);
         QPixmap darkPx(dlg.size());
         dlg.render(&darkPx);
         EXPECT_FALSE(darkPx.isNull());
-        std::string dPath = "/Users/lakshman/.gemini/antigravity/brain/2d6cc60c-ccaf-47cd-ae08-05516b88a5b5/settings_page_" + std::to_string(page) + "_dark.png";
-        darkPx.save(QString::fromStdString(dPath), "PNG");
+        darkPx.save(outDir + QString("/settings_page_%1_dark.png").arg(page), "PNG");
     }
 }

@@ -31,3 +31,14 @@ bool isFrontmostAppExcluded(const std::vector<std::string>& disabledApps);
 void updateNativeStatusBarIcon(bool active, int themeOverride = 0);
 std::string getSelectedTextFromFrontmostApp();
 bool replaceSelectedTextInFrontmostApp(const std::string& newText);
+
+struct InstalledAppInfo {
+    std::string displayName;
+    std::string bundleId;
+    std::string appPath;
+    bool isDeveloperApp = false;
+};
+
+void setNativeWindowAppearance(void* nsViewPtr, bool dark);
+std::vector<InstalledAppInfo> enumerateInstalledApps();
+bool resolveAppBundleInfo(const std::string& appPath, InstalledAppInfo& outInfo);

@@ -44,6 +44,13 @@ jobs:
             
             Lightweight, instantaneous on-device autocorrect engine with macOS System Settings styling.
 
+            #### What's New in v1.13:
+            - **Polished Inline Settings & Light Mode Default**: Renamed window and tray menu from `System Settings` to `Inline Settings`, defaulted fresh installations to crisp Light Mode, synchronized native macOS `NSWindow` titlebar appearance across Light and Dark modes, and refined card/sidebar/badge colors throughout.
+            - **Inline Logo & Global Shortcuts Promoted to Top**: Added the vector Inline brand mark to the sidebar header and Typing Engine page header, and moved the `Add to Known Words` Global Shortcut card to the top of Typing Engine.
+            - **Smooth Native Dropdowns & Overlay Scrollbars**: Replaced chunky Qt scrollbars (with arrow boxes) and mismatched dropdown popup frames with slim macOS-style scrollbars, custom vector chevrons, and frameless theme-matched popup menus.
+            - **Interactive Excluded Apps with Toggles**: Automatically discovers installed and running macOS applications with native app icons, instant search, `All Apps` / `Excluded` / `Developer` filters, an `Add App...` picker, and per-app `Skip Autocorrect` and `Hide Ghost Text` toggle switches (plus a collapsible manual bundle ID editor).
+            - **Tag-Cloud Custom Vocabulary Manager**: Replaced the raw multi-line text box with a quick-add input bar, live search filter, word count pill, and removable word chips.
+
             #### What's New in v1.12:
             - **Domain, URL & Abbreviation-Aware Sentence Tracking**: Fixed `gmail.com` capitalizing `.Com` (alongside `index.html`, `main.cpp`, `v1.12`, `3.14`, `https://...`, `e.g.`, `i.e.`, `vs.`, `etc.`, and `...` ellipses) using a dedicated `SentenceTracker` state machine.
             - **Automatic Proper-Noun Capitalization**: Automatically capitalizes days of the week (`monday` -> `Monday`), months (including context-aware `in may` -> `in May` without touching `I may`), all 50 US states, Canadian provinces/territories, major countries, cities, languages, and holidays (including common typos like `modnay`, `wendesday`, `califronia`, `feburary`).

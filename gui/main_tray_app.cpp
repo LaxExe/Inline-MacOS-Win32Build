@@ -194,7 +194,7 @@ void MainTrayApp::setupTray() {
 
     walkthroughAction_ = trayMenu_->addAction(tr("Feature Walkthrough..."), this, &MainTrayApp::openWalkthrough);
     permAction_ = trayMenu_->addAction(tr("System Permissions..."), this, &MainTrayApp::openPermissions);
-    prefsAction_ = trayMenu_->addAction(tr("System Settings..."), this, &MainTrayApp::openPreferences);
+    prefsAction_ = trayMenu_->addAction(tr("Inline Settings..."), this, &MainTrayApp::openPreferences);
     quitAction_ = trayMenu_->addAction(tr("Quit Inline"), this, &MainTrayApp::quitApp);
 
     trayIcon_->setContextMenu(trayMenu_);

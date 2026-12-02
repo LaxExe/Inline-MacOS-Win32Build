@@ -11,6 +11,11 @@
 #include <QLabel>
 #include <QPushButton>
 #include <QTimer>
+#include <QLayout>
+#include <QShowEvent>
+#include <QIcon>
+#include <vector>
+#include <string>
 #include "core/config/app_config.h"
 
 enum class IconType {
@@ -39,13 +44,13 @@ enum class IconType {
     GhostText
 };
 
-// Modern iOS/macOS Pill-Style Toggle Switch
+// Modern iOS/macOS Pill-Style Toggle Switch (theme-aware, standard or compact)
 class ToggleSwitch : public QAbstractButton {
     Q_OBJECT
     Q_PROPERTY(qreal offset READ offset WRITE setOffset)
 public:
-    explicit ToggleSwitch(QWidget* parent = nullptr);
-    QSize sizeHint() const override { return QSize(44, 24); }
+    explicit ToggleSwitch(QWidget* parent = nullptr, bool compact = false);
+    QSize sizeHint() const override { return compact_ ? QSize(38, 22) : QSize(44, 24); }
 
     qreal offset() const { return offset_; }
     void setOffset(qreal o) { offset_ = o; update(); }
@@ -56,8 +61,47 @@ protected:
     void checkStateSet() override;
 
 private:
+    bool compact_ = false;
     qreal offset_ = 0.0;
     QPropertyAnimation* anim_ = nullptr;
+};
+
+// Polished QComboBox with custom vector chevron & seamless dark/light popup framing
+class InlineComboBox : public QComboBox {
+    Q_OBJECT
+public:
+    explicit InlineComboBox(QWidget* parent = nullptr);
+    void showPopup() override;
+
+protected:
+    void paintEvent(QPaintEvent* event) override;
+};
+
+// Responsive tag-cloud flow layout for Custom Vocabulary chips
+class InlineFlowLayout : public QLayout {
+public:
+    explicit InlineFlowLayout(QWidget* parent = nullptr, int margin = 0, int hSpacing = 8, int vSpacing = 8);
+    ~InlineFlowLayout() override;
+
+    void addItem(QLayoutItem* item) override;
+    int horizontalSpacing() const { return hSpace_; }
+    int verticalSpacing() const { return vSpace_; }
+    Qt::Orientations expandingDirections() const override { return {}; }
+    bool hasHeightForWidth() const override { return true; }
+    int heightForWidth(int width) const override;
+    int count() const override { return static_cast<int>(itemList_.size()); }
+    QLayoutItem* itemAt(int index) const override;
+    QSize minimumSize() const override;
+    void setGeometry(const QRect& rect) override;
+    QSize sizeHint() const override;
+    QLayoutItem* takeAt(int index) override;
+
+private:
+    int doLayout(const QRect& rect, bool testOnly) const;
+
+    std::vector<QLayoutItem*> itemList_;
+    int hSpace_ = 8;
+    int vSpace_ = 8;
 };
 
 // Modern Theme Selection Preview Box (System / Light / Dark)
@@ -94,8 +138,14 @@ public:
     void updateStatusInfo(bool hookRunning, size_t dictWords);
     void updatePredictorInfo(bool modelAvailable, bool helperRunning, bool circuitTripped, bool lowPower, int64_t latencyMs);
     bool isDarkTheme() const { return isDarkTheme_; }
-    void setPage(int index) { if (pageStack_) pageStack_->setCurrentIndex(index); }
+    void setPage(int index);
     void setThemeMode(ThemePreviewCard::ThemeMode mode) { applyTheme(mode); }
+
+    // Programmatic helpers (also used by unit tests)
+    void addVocabularyWords(const QString& rawInput);
+    void removeVocabularyWord(const QString& word);
+    QStringList vocabularyWords() const { return vocabularyWords_; }
+    void setAppExcluded(const QString& bundleId, bool excludeAutocorrect, bool excludeGhostText);
 
 signals:
     void configChanged();
@@ -105,19 +155,49 @@ public slots:
     void refreshPermissions();
     void openWizard();
 
+protected:
+    void showEvent(QShowEvent* event) override;
+
 private slots:
     void onSidebarItemChanged(int index);
     void onSearchFilterChanged(const QString& query);
     void onThemeSelected(ThemePreviewCard::ThemeMode mode);
     void onOpenAccessibilitySettings();
     void onOpenInputMonitoringSettings();
+    void onAddVocabularyClicked();
+    void onClearVocabularyClicked();
+    void onBrowseAppToExclude();
 
 private:
-    void applyTheme(ThemePreviewCard::ThemeMode mode = ThemePreviewCard::ThemeMode::System);
-    ThemePreviewCard::ThemeMode currentTheme_ = ThemePreviewCard::ThemeMode::System;
+    enum class BadgeTone { Success, Info, Danger, Neutral };
+    enum class AppFilterMode { All, Excluded, Developer };
+
+    struct AppListEntry {
+        QString displayName;
+        QString bundleId;
+        QString appPath;
+        bool isDeveloperApp = false;
+    };
+
+    void applyTheme(ThemePreviewCard::ThemeMode mode = ThemePreviewCard::ThemeMode::Light);
+    void applyStatusBadgeStyle(QLabel* label, BadgeTone tone);
+    void refreshDynamicBadgeStyles();
+    void rebuildVocabularyChips();
+    void refreshInstalledAppsList();
+    void rebuildExcludedAppsRows();
+    void syncManualExcludedEditorsFromState();
+    void syncExcludedStateFromManualEditors();
+    void updateExcludedSummaryLabel();
+    void updateAppFilterButtonStates();
+
+    ThemePreviewCard::ThemeMode currentTheme_ = ThemePreviewCard::ThemeMode::Light;
     bool isDarkTheme_ = false;
     bool isLoadingConfig_ = false;
+    bool isSyncingManualApps_ = false;
+
     // Navigation & Layout
+    QLabel* sidebarLogoLabel_ = nullptr;
+    QLabel* typingEngineLogoLabel_ = nullptr;
     QLineEdit* searchEdit_ = nullptr;
     QListWidget* sidebarList_ = nullptr;
     QStackedWidget* pageStack_ = nullptr;
@@ -134,6 +214,8 @@ private:
     QComboBox* sensitivityCombo_ = nullptr;
     QComboBox* editDistanceCombo_ = nullptr;
     QComboBox* addWordHotkeyCombo_ = nullptr;
+    QLabel* engineArchBadge_ = nullptr;
+    QLabel* slangProtectedBadge_ = nullptr;
 
     // Page 2: Ghost Text
     ToggleSwitch* ghostEnabledToggle_ = nullptr;
@@ -144,6 +226,7 @@ private:
     ToggleSwitch* smartPredictionsToggle_ = nullptr;
     QLabel* llmStatusBadge_ = nullptr;
     QLabel* llmLatencyBadge_ = nullptr;
+    BadgeTone llmStatusTone_ = BadgeTone::Success;
 
     // Page 3: Appearance
     ThemePreviewCard* systemThemeCard_ = nullptr;
@@ -151,9 +234,28 @@ private:
     ThemePreviewCard* darkThemeCard_ = nullptr;
 
     // Page 4: Vocabulary & Slang
-    QPlainTextEdit* ignoreWordsEdit_ = nullptr;
+    QStringList vocabularyWords_;
+    QLineEdit* vocabInputEdit_ = nullptr;
+    QLineEdit* vocabFilterEdit_ = nullptr;
+    QLabel* vocabCountBadge_ = nullptr;
+    QPushButton* vocabClearBtn_ = nullptr;
+    QWidget* vocabChipsHost_ = nullptr;
+    InlineFlowLayout* vocabFlowLayout_ = nullptr;
+    QLabel* vocabEmptyLabel_ = nullptr;
 
     // Page 5: Excluded Applications
+    std::vector<AppListEntry> discoveredApps_;
+    std::vector<std::string> disabledAppsList_;
+    std::vector<std::string> ghostDisabledAppsList_;
+    AppFilterMode appFilterMode_ = AppFilterMode::All;
+    QLineEdit* appSearchEdit_ = nullptr;
+    QPushButton* appFilterAllBtn_ = nullptr;
+    QPushButton* appFilterExcludedBtn_ = nullptr;
+    QPushButton* appFilterDevBtn_ = nullptr;
+    QLabel* excludedSummaryBadge_ = nullptr;
+    QWidget* appListContainer_ = nullptr;
+    QWidget* manualAppsDrawer_ = nullptr;
+    QPushButton* manualAppsToggleBtn_ = nullptr;
     QPlainTextEdit* disabledAppsEdit_ = nullptr;
     QPlainTextEdit* ghostDisabledAppsEdit_ = nullptr;
 
@@ -169,13 +271,15 @@ private:
     QLabel* engineStatusBadge_ = nullptr;
     QLabel* dictCountBadge_ = nullptr;
     QLabel* predictorHealthBadge_ = nullptr;
+    bool axGranted_ = false;
+    bool imGranted_ = false;
 
     QTimer* refreshTimer_ = nullptr;
+    bool statusInfoInitialized_ = false;
     bool hookRunning_ = false;
     size_t dictWords_ = 0;
 
     void setupUi();
-    void applyTheme();
     void buildSidebar();
 
     QWidget* createGeneralPage();
@@ -191,6 +295,7 @@ private:
     QWidget* createSettingCard();
     QWidget* createSettingRow(IconType icon, const QString& title, const QString& subtitle, QWidget* controlWidget, bool isLast = false);
 
+    static QPixmap renderInlineLogoPixmap(int size, bool dark);
     static QIcon renderVectorIcon(IconType type, const QColor& color, int size = 18);
     static QWidget* createIconBadge(IconType type);
 };

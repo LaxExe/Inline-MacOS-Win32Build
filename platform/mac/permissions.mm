@@ -591,3 +591,154 @@ bool replaceSelectedTextInFrontmostApp(const std::string& newText) {
         return true;
     }
 }
+
+void setNativeWindowAppearance(void* nsViewPtr, bool dark) {
+    if (!nsViewPtr) return;
+    @autoreleasepool {
+        NSView* view = (__bridge NSView*)nsViewPtr;
+        if (!view || ![view isKindOfClass:[NSView class]]) return;
+        NSWindow* window = [view window];
+        if (!window) return;
+        NSAppearanceName targetName = dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua;
+        NSAppearance* appearance = [NSAppearance appearanceNamed:targetName];
+        if (appearance) {
+            [window setAppearance:appearance];
+        }
+    }
+}
+
+static bool isCommonDeveloperApp(const std::string& lowerBundleId, const std::string& lowerName) {
+    static const char* kDevKeywords[] = {
+        "terminal", "iterm", "warp", "ghostty", "alacritty", "kitty", "hyper", "wezterm",
+        "vscode", "visual studio", "cursor", "xcode", "jetbrains", "intellij", "pycharm",
+        "webstorm", "clion", "goland", "sublime", "zed", "neovide", "macvim", "nova",
+        "antigravity", "windsurf", "postman", "insomnia", "tableplus", "docker", "orbstack",
+        "github", "tower", "fork", "sourcetree"
+    };
+    for (const char* kw : kDevKeywords) {
+        if (lowerBundleId.find(kw) != std::string::npos || lowerName.find(kw) != std::string::npos) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool resolveAppBundleInfo(const std::string& appPath, InstalledAppInfo& outInfo) {
+    @autoreleasepool {
+        if (appPath.empty()) return false;
+        NSString* nsPath = [NSString stringWithUTF8String:appPath.c_str()];
+        if (!nsPath) return false;
+        NSBundle* bundle = [NSBundle bundleWithPath:nsPath];
+        if (!bundle) return false;
+        NSString* bundleId = [bundle bundleIdentifier];
+        if (!bundleId || [bundleId length] == 0) return false;
+
+        NSString* displayName = [bundle objectForInfoDictionaryKey:@"CFBundleDisplayName"];
+        if (!displayName || [displayName length] == 0) {
+            displayName = [bundle objectForInfoDictionaryKey:@"CFBundleName"];
+        }
+        if (!displayName || [displayName length] == 0) {
+            displayName = [[nsPath lastPathComponent] stringByDeletingPathExtension];
+        }
+
+        outInfo.bundleId = [bundleId UTF8String];
+        outInfo.displayName = [displayName UTF8String];
+        outInfo.appPath = appPath;
+        outInfo.isDeveloperApp = isCommonDeveloperApp(toLowerAscii(outInfo.bundleId), toLowerAscii(outInfo.displayName));
+        return true;
+    }
+}
+
+std::vector<InstalledAppInfo> enumerateInstalledApps() {
+    std::vector<InstalledAppInfo> results;
+    @autoreleasepool {
+        NSMutableDictionary<NSString*, NSValue*>* seen = [NSMutableDictionary dictionary];
+        NSFileManager* fm = [NSFileManager defaultManager];
+
+        auto addApp = [&](NSString* bundleId, NSString* displayName, NSString* path) {
+            if (!bundleId || [bundleId length] == 0) return;
+            NSString* lowerKey = [bundleId lowercaseString];
+            // Skip Inline itself
+            if ([lowerKey isEqualToString:@"com.inline.mac"]) return;
+            if (seen[lowerKey]) return;
+
+            InstalledAppInfo info;
+            info.bundleId = [bundleId UTF8String];
+            info.displayName = (displayName && [displayName length] > 0)
+                ? [displayName UTF8String]
+                : [[[path lastPathComponent] stringByDeletingPathExtension] UTF8String];
+            info.appPath = path ? [path UTF8String] : "";
+            info.isDeveloperApp = isCommonDeveloperApp(toLowerAscii(info.bundleId), toLowerAscii(info.displayName));
+
+            seen[lowerKey] = @YES;
+            results.push_back(std::move(info));
+        };
+
+        auto scanDir = [&](NSString* dirPath, int maxDepth) {
+            BOOL isDir = NO;
+            if (![fm fileExistsAtPath:dirPath isDirectory:&isDir] || !isDir) return;
+            NSArray<NSString*>* entries = [fm contentsOfDirectoryAtPath:dirPath error:nil];
+            for (NSString* entry in entries) {
+                NSString* fullPath = [dirPath stringByAppendingPathComponent:entry];
+                if ([[entry pathExtension] caseInsensitiveCompare:@"app"] == NSOrderedSame) {
+                    NSBundle* bundle = [NSBundle bundleWithPath:fullPath];
+                    if (!bundle) continue;
+                    NSString* bid = [bundle bundleIdentifier];
+                    if (!bid || [bid length] == 0) continue;
+                    NSString* name = [bundle objectForInfoDictionaryKey:@"CFBundleDisplayName"];
+                    if (!name || [name length] == 0) {
+                        name = [bundle objectForInfoDictionaryKey:@"CFBundleName"];
+                    }
+                    if (!name || [name length] == 0) {
+                        name = [entry stringByDeletingPathExtension];
+                    }
+                    addApp(bid, name, fullPath);
+                } else if (maxDepth > 0) {
+                    BOOL subIsDir = NO;
+                    if ([fm fileExistsAtPath:fullPath isDirectory:&subIsDir] && subIsDir &&
+                        ![entry hasPrefix:@"."]) {
+                        NSArray<NSString*>* subEntries = [fm contentsOfDirectoryAtPath:fullPath error:nil];
+                        for (NSString* subEntry in subEntries) {
+                            if ([[subEntry pathExtension] caseInsensitiveCompare:@"app"] == NSOrderedSame) {
+                                NSString* subPath = [fullPath stringByAppendingPathComponent:subEntry];
+                                NSBundle* bundle = [NSBundle bundleWithPath:subPath];
+                                if (!bundle) continue;
+                                NSString* bid = [bundle bundleIdentifier];
+                                if (!bid || [bid length] == 0) continue;
+                                NSString* name = [bundle objectForInfoDictionaryKey:@"CFBundleDisplayName"];
+                                if (!name || [name length] == 0) {
+                                    name = [bundle objectForInfoDictionaryKey:@"CFBundleName"];
+                                }
+                                if (!name || [name length] == 0) {
+                                    name = [subEntry stringByDeletingPathExtension];
+                                }
+                                addApp(bid, name, subPath);
+                            }
+                        }
+                    }
+                }
+            }
+        };
+
+        // 1. Currently running GUI apps first (always useful, even if installed in custom paths)
+        for (NSRunningApplication* app in [[NSWorkspace sharedWorkspace] runningApplications]) {
+            if (app.activationPolicy != NSApplicationActivationPolicyRegular) continue;
+            NSString* bid = app.bundleIdentifier;
+            NSString* name = app.localizedName;
+            NSString* path = app.bundleURL ? [app.bundleURL path] : @"";
+            addApp(bid, name, path);
+        }
+
+        // 2. Standard macOS application folders
+        scanDir(@"/Applications", 1);
+        scanDir([NSHomeDirectory() stringByAppendingPathComponent:@"Applications"], 1);
+        scanDir(@"/System/Applications", 0);
+        scanDir(@"/System/Applications/Utilities", 0);
+
+        // Sort alphabetically by display name (case-insensitive)
+        std::sort(results.begin(), results.end(), [](const InstalledAppInfo& a, const InstalledAppInfo& b) {
+            return toLowerAscii(a.displayName) < toLowerAscii(b.displayName);
+        });
+    }
+    return results;
+}

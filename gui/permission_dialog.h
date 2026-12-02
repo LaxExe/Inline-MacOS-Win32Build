@@ -28,7 +28,7 @@ protected:
 
 private:
     int currentStep_ = 0;
-    bool isDark_ = true;
+    bool isDark_ = false;
 };
 
 // ============================================================================
@@ -37,7 +37,7 @@ private:
 class LaptopMockupWidget : public QWidget {
     Q_OBJECT
 public:
-    explicit LaptopMockupWidget(bool isDark = true, QWidget* parent = nullptr);
+    explicit LaptopMockupWidget(bool isDark = false, QWidget* parent = nullptr);
     void setDarkMode(bool dark);
     void setShortcutText(const QString& shortcut);
 
@@ -45,7 +45,7 @@ protected:
     void paintEvent(QPaintEvent* event) override;
 
 private:
-    bool isDark_ = true;
+    bool isDark_ = false;
     QString shortcutText_ = "⌘⌥⇧D";
 };
 
@@ -93,7 +93,7 @@ protected:
     void mouseReleaseEvent(QMouseEvent* event) override;
 
 private:
-    bool isDarkMode_ = true;
+    bool isDarkMode_ = false;
     bool isDragging_ = false;
     QPoint dragOffset_;
 
