@@ -35,6 +35,10 @@ add_executable(test_word_boundary unit/test_word_boundary.cpp)
 target_link_libraries(test_word_boundary PRIVATE core_lib GTest::gtest_main)
 add_test(NAME WordBoundary COMMAND test_word_boundary)
 
+add_executable(test_sentence_tracker unit/test_sentence_tracker.cpp)
+target_link_libraries(test_sentence_tracker PRIVATE core_lib GTest::gtest_main)
+add_test(NAME SentenceTracker COMMAND test_sentence_tracker)
+
 # Stage 6
 add_executable(test_injection_token unit/test_injection_token.cpp)
 target_link_libraries(test_injection_token PRIVATE core_lib GTest::gtest_main)

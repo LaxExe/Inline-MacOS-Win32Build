@@ -709,7 +709,7 @@ void SettingsDialog::setupUi() {
     sidebarLayout->addWidget(sidebarList_);
 
     // Version label at bottom
-    auto* versionLabel = new QLabel(tr("Inline macOS • v1.11"), sidebarContainer);
+    auto* versionLabel = new QLabel(tr("Inline macOS • v1.12"), sidebarContainer);
     versionLabel->setStyleSheet("font-size: 10px; color: #9CA3AF; padding: 4px 6px; font-weight: 500;");
     sidebarLayout->addWidget(versionLabel);
 
@@ -1007,7 +1007,7 @@ QWidget* SettingsDialog::createTypingEnginePage() {
     sentenceCorrectionToggle_ = new ToggleSwitch(card2);
     sentenceCorrectionToggle_->setChecked(true);
     connect(sentenceCorrectionToggle_, &QAbstractButton::toggled, this, &SettingsDialog::saveToConfig);
-    card2Layout->addWidget(createSettingRow(IconType::TextCase, tr("Sentence Capitalization"), tr("Automatically capitalizes the first letter of sentences and quotes."), sentenceCorrectionToggle_, false));
+    card2Layout->addWidget(createSettingRow(IconType::TextCase, tr("Sentence & Proper Noun Capitalization"), tr("Capitalizes sentences, days, months, states, and countries while skipping domains like gmail.com."), sentenceCorrectionToggle_, false));
 
     runTogetherToggle_ = new ToggleSwitch(card2);
     runTogetherToggle_->setChecked(true);
@@ -1016,7 +1016,7 @@ QWidget* SettingsDialog::createTypingEnginePage() {
 
     auto* slangBadge = new QLabel(tr("Protected"), card2);
     slangBadge->setStyleSheet("background-color: #DCFCE7; color: #166534; font-size: 11px; font-weight: 700; border-radius: 6px; padding: 4px 8px;");
-    card2Layout->addWidget(createSettingRow(IconType::Tag, tr("Slang & Chat Acronyms"), tr("Preserves words like 'gng', 'brb', 'ttyl', 'idk', 'ngl', and 'repo' without corruption."), slangBadge, true));
+    card2Layout->addWidget(createSettingRow(IconType::Tag, tr("Slang, Acronyms & Brands"), tr("Preserves acronyms (IBM, BMO), major brands (Ford, Cofactor), names, and short forms without corruption."), slangBadge, true));
     layout->addWidget(card2);
 
     auto* sec3 = new QLabel(tr("GLOBAL SHORTCUTS"), content);

@@ -51,3 +51,25 @@ TEST(UndoStateMachine, ExposesLastOriginalAndCorrectedWhenEligible) {
     sm.onOtherKey();
     EXPECT_FALSE(sm.isEligibleForUndo());
 }
+
+TEST(UndoStateMachine, SuppressesForRestOfSessionAfterSecondUndoOfSameWord) {
+    UndoStateMachine sm;
+
+    // First undo: single-occurrence suppression, cleared on manual edit
+    EXPECT_FALSE(sm.onWordCorrected(L"myterm", L"my term").suppressed);
+    EXPECT_EQ(sm.onBackspace().type, UndoAction::RevertCorrection);
+    sm.onOtherKey();
+
+    // Second undo of the same word in the same session
+    EXPECT_FALSE(sm.onWordCorrected(L"myterm", L"my term").suppressed);
+    EXPECT_EQ(sm.onBackspace().type, UndoAction::RevertCorrection);
+    sm.onOtherKey();
+
+    // Third attempt in same session is automatically suppressed (case-insensitive)
+    EXPECT_TRUE(sm.onWordCorrected(L"myterm", L"my term").suppressed);
+    EXPECT_TRUE(sm.onWordCorrected(L"MyTerm", L"My term").suppressed);
+
+    // Resetting the session clears learned suppressions
+    sm.reset();
+    EXPECT_FALSE(sm.onWordCorrected(L"myterm", L"my term").suppressed);
+}

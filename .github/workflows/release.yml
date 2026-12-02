@@ -44,6 +44,16 @@ jobs:
             
             Lightweight, instantaneous on-device autocorrect engine with macOS System Settings styling.
 
+            #### What's New in v1.12:
+            - **Domain, URL & Abbreviation-Aware Sentence Tracking**: Fixed `gmail.com` capitalizing `.Com` (alongside `index.html`, `main.cpp`, `v1.12`, `3.14`, `https://...`, `e.g.`, `i.e.`, `vs.`, `etc.`, and `...` ellipses) using a dedicated `SentenceTracker` state machine.
+            - **Automatic Proper-Noun Capitalization**: Automatically capitalizes days of the week (`monday` -> `Monday`), months (including context-aware `in may` -> `in May` without touching `I may`), all 50 US states, Canadian provinces/territories, major countries, cities, languages, and holidays (including common typos like `modnay`, `wendesday`, `califronia`, `feburary`).
+            - **Acronym, Brand & Name Protection**: Protects short ALL-CAPS acronyms (`IBM`, `BMO`, `RBC`, `CIBC`, `NASA`, stock tickers, airport codes), 250+ popular companies and products (`Cofactor`, `Ford`, `Nvidia`, `Shopify`, `Uber`, `Airbnb`, `MacBook`, `GitHub`, `YouTube`), CamelCase code identifiers (`useState`, `getUserName`), and mid-sentence human names (`Priya`, `Arjun`, `Lakshman`, etc.) from aggressive false corrections.
+            - **Context-Aware Short Forms, Possessives & Hyphens**: Stops `user id` -> `user I'd`, `feel ill` -> `feel I'll`, and `it lets` -> `it let's`; preserves `wfh`, `ooo`, `eod`, `q1`, `gpt4`, `sha256`, `co-op`, `on-device`, `Cofactor's`, `IBM's`; repairs `monday's` -> `Monday's`, `real-tiem` -> `real-time`, 3-letter sticky-shift (`THe` -> `The`), and inverted CapsLock (`hELLO` -> `Hello`).
+            - **Adaptive Session Undo Learning**: Undoing the same autocorrection twice in a session automatically suppresses that word for the rest of the session until buffer purge.
+
+            #### What's New in v1.11:
+            - **Feature-Stacked Tier-1 Autocorrect & Onboarding**: Added sticky-shift repair, key-bounce collapsing, misplaced-apostrophe fixes, QWERTY typo shape scoring, and streamlined onboarding walkthrough.
+
             #### What's New in v1.10:
             - **Unified Brand App Icon**: Updated `AppIcon.icns`, all PNG iconsets, favicons, and website SVG marks to match the refined dark squircle + baseline green dot icon from the macOS product demo video (while keeping the adaptive menu bar icon unchanged).
 

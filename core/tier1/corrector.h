@@ -10,4 +10,9 @@ struct CorrectionResult {
     int editDistance = 0;
 };
 
-CorrectionResult correctWord(const std::wstring& typed, const SymSpellDict& dict, const AppConfig& cfg, bool isSentenceStart = false, const std::wstring& prevWord = L"");
+CorrectionResult correctWord(const std::wstring& typed,
+                             const SymSpellDict& dict,
+                             const AppConfig& cfg,
+                             bool isSentenceStart = false,
+                             const std::wstring& prevWord = L"",
+                             wchar_t delimiter = L' ');

@@ -166,24 +166,36 @@ TEST_F(Tier1Test, ContextDisambiguatesRepoAndSlang) {
     EXPECT_EQ(correctWord(L"reop", dict, cfg, false, L"the").corrected, L"repo");
 }
 
-TEST_F(Tier1Test, AutocorrectsIbmToBimByDefault) {
-    // Before adding to known words, "IBM" is corrected to "BIM"
-    auto res = correctWord(L"IBM", dict, cfg);
-    EXPECT_TRUE(res.didCorrect);
-    EXPECT_EQ(res.corrected, L"BIM");
+TEST_F(Tier1Test, PreservesIbmBmoCofactorFordAndPopularBrandsByDefault) {
+    const std::vector<std::wstring> brands = {
+        L"IBM", L"ibm", L"BMO", L"bmo", L"RBC", L"CIBC", L"TD", L"Scotiabank",
+        L"Cofactor", L"cofactor", L"Ford", L"ford", L"Nvidia", L"nvidia",
+        L"Shopify", L"Uber", L"Airbnb", L"Anthropic", L"OpenAI", L"Databricks",
+        L"Cloudflare", L"Stripe", L"MacBook", L"YouTube", L"GitHub", L"LinkedIn",
+        L"PayPal", L"WhatsApp", L"AirPods", L"ChatGPT", L"DeepMind", L"TypeScript",
+        L"NASA", L"NATO", L"NVDA", L"AAPL", L"YYZ", L"SFO"
+    };
+    for (const auto& brand : brands) {
+        auto res = correctWord(brand, dict, cfg);
+        EXPECT_FALSE(res.didCorrect) << "Brand/acronym should not be autocorrected";
+        EXPECT_EQ(res.corrected, brand);
+    }
 }
 
-TEST_F(Tier1Test, StopsAutocorrectingIbmWhenInIgnoreWords) {
-    AppConfig customCfg = cfg;
-    customCfg.ignoreWords.push_back("IBM");
-    auto res = correctWord(L"IBM", dict, customCfg);
-    EXPECT_FALSE(res.didCorrect);
-    EXPECT_EQ(res.corrected, L"IBM");
+TEST_F(Tier1Test, StopsAutocorrectingCustomWordWhenInIgnoreWords) {
+    // Without ignoreWords, "recieve" corrects to "receive"
+    EXPECT_TRUE(correctWord(L"recieve", dict, cfg).didCorrect);
 
-    // Case-insensitive check: "ibm" typed also protected
-    auto resLower = correctWord(L"ibm", dict, customCfg);
-    EXPECT_FALSE(resLower.didCorrect);
-    EXPECT_EQ(resLower.corrected, L"ibm");
+    AppConfig customCfg = cfg;
+    customCfg.ignoreWords.push_back("recieve");
+    auto res = correctWord(L"recieve", dict, customCfg);
+    EXPECT_FALSE(res.didCorrect);
+    EXPECT_EQ(res.corrected, L"recieve");
+
+    // Case-insensitive check: "RECIEVE" also protected
+    auto resUpper = correctWord(L"RECIEVE", dict, customCfg);
+    EXPECT_FALSE(resUpper.didCorrect);
+    EXPECT_EQ(resUpper.corrected, L"RECIEVE");
 }
 
 TEST_F(Tier1Test, PreservesOrdinalsAndNumericUnits) {
@@ -314,6 +326,117 @@ TEST_F(Tier1Test, FixesMisplacedApostrophesAndCommonRunTogethers) {
     EXPECT_EQ(correctWord(L"mkae", dict, cfg).corrected, L"make");
     EXPECT_EQ(correctWord(L"tiem", dict, cfg).corrected, L"time");
     EXPECT_EQ(correctWord(L"baout", dict, cfg).corrected, L"about");
+}
+
+TEST_F(Tier1Test, AutoCapitalizesDaysMonthsStatesProvincesAndCountries) {
+    // Days of the week + plurals + typos
+    EXPECT_EQ(correctWord(L"monday", dict, cfg).corrected, L"Monday");
+    EXPECT_EQ(correctWord(L"tuesday", dict, cfg).corrected, L"Tuesday");
+    EXPECT_EQ(correctWord(L"wednesday", dict, cfg).corrected, L"Wednesday");
+    EXPECT_EQ(correctWord(L"thursday", dict, cfg).corrected, L"Thursday");
+    EXPECT_EQ(correctWord(L"friday", dict, cfg).corrected, L"Friday");
+    EXPECT_EQ(correctWord(L"saturday", dict, cfg).corrected, L"Saturday");
+    EXPECT_EQ(correctWord(L"sunday", dict, cfg).corrected, L"Sunday");
+    EXPECT_EQ(correctWord(L"mondays", dict, cfg).corrected, L"Mondays");
+    EXPECT_EQ(correctWord(L"modnay", dict, cfg).corrected, L"Monday");
+    EXPECT_EQ(correctWord(L"wendesday", dict, cfg).corrected, L"Wednesday");
+    EXPECT_EQ(correctWord(L"thrusday", dict, cfg).corrected, L"Thursday");
+
+    // Months (unambiguous + context-sensitive "may" and "march")
+    EXPECT_EQ(correctWord(L"january", dict, cfg).corrected, L"January");
+    EXPECT_EQ(correctWord(L"february", dict, cfg).corrected, L"February");
+    EXPECT_EQ(correctWord(L"feburary", dict, cfg).corrected, L"February");
+    EXPECT_EQ(correctWord(L"april", dict, cfg).corrected, L"April");
+    EXPECT_EQ(correctWord(L"september", dict, cfg).corrected, L"September");
+    EXPECT_EQ(correctWord(L"december", dict, cfg).corrected, L"December");
+    EXPECT_EQ(correctWord(L"may", dict, cfg, false, L"in").corrected, L"May");
+    EXPECT_EQ(correctWord(L"march", dict, cfg, false, L"next").corrected, L"March");
+    EXPECT_FALSE(correctWord(L"may", dict, cfg, false, L"i").didCorrect);
+    EXPECT_FALSE(correctWord(L"may", dict, cfg, false, L"this").didCorrect);
+    EXPECT_FALSE(correctWord(L"march", dict, cfg, false, L"to").didCorrect);
+
+    // US States & Canadian Provinces + typos
+    EXPECT_EQ(correctWord(L"california", dict, cfg).corrected, L"California");
+    EXPECT_EQ(correctWord(L"califronia", dict, cfg).corrected, L"California");
+    EXPECT_EQ(correctWord(L"texas", dict, cfg).corrected, L"Texas");
+    EXPECT_EQ(correctWord(L"florida", dict, cfg).corrected, L"Florida");
+    EXPECT_EQ(correctWord(L"ohio", dict, cfg).corrected, L"Ohio");
+    EXPECT_EQ(correctWord(L"ontario", dict, cfg).corrected, L"Ontario");
+    EXPECT_EQ(correctWord(L"quebec", dict, cfg).corrected, L"Quebec");
+    EXPECT_EQ(correctWord(L"alberta", dict, cfg).corrected, L"Alberta");
+    EXPECT_EQ(correctWord(L"jersey", dict, cfg, false, L"new").corrected, L"Jersey");
+    EXPECT_FALSE(correctWord(L"jersey", dict, cfg, false, L"basketball").didCorrect);
+
+    // Countries, cities, languages, holidays
+    EXPECT_EQ(correctWord(L"canada", dict, cfg).corrected, L"Canada");
+    EXPECT_EQ(correctWord(L"toronto", dict, cfg).corrected, L"Toronto");
+    EXPECT_EQ(correctWord(L"english", dict, cfg).corrected, L"English");
+    EXPECT_EQ(correctWord(L"christmas", dict, cfg).corrected, L"Christmas");
+
+    // Run-together with proper nouns
+    EXPECT_EQ(correctWord(L"onmonday", dict, cfg).corrected, L"on Monday");
+    EXPECT_EQ(correctWord(L"thisfriday", dict, cfg).corrected, L"this Friday");
+}
+
+TEST_F(Tier1Test, RestrainsOverCorrectionOnHumanNamesAndProperNouns) {
+    const std::vector<std::wstring> names = {
+        L"Lakshman", L"Priya", L"Arjun", L"Rohan", L"Ananya", L"Aarav", L"Karan",
+        L"Nikhil", L"Zoya", L"Vansh", L"Tarek", L"Kira", L"Sora", L"Yara", L"Zain",
+        L"Kaelen", L"Srinivas", L"Ramanathan", L"Branwen", L"Dante", L"Freya"
+    };
+    for (const auto& name : names) {
+        auto res = correctWord(name, dict, cfg, /*isSentenceStart=*/false);
+        EXPECT_FALSE(res.didCorrect) << "Mid-sentence proper name should not be mangled";
+        EXPECT_EQ(res.corrected, name);
+    }
+}
+
+TEST_F(Tier1Test, HandlesContextSensitiveShortFormsPossessivesHyphensAndCasing) {
+    // Context-aware contraction disambiguation
+    EXPECT_EQ(correctWord(L"id", dict, cfg, false, L"").corrected, L"I'd");
+    EXPECT_FALSE(correctWord(L"ID", dict, cfg).didCorrect);
+    EXPECT_FALSE(correctWord(L"IM", dict, cfg).didCorrect);
+    EXPECT_FALSE(correctWord(L"id", dict, cfg, false, L"user").didCorrect);
+    EXPECT_FALSE(correctWord(L"id", dict, cfg, false, L"apple").didCorrect);
+    EXPECT_FALSE(correctWord(L"ill", dict, cfg, false, L"feel").didCorrect);
+    EXPECT_FALSE(correctWord(L"lets", dict, cfg, false, L"it").didCorrect);
+    EXPECT_EQ(correctWord(L"lets", dict, cfg, true, L"").corrected, L"Let's");
+
+    // Workplace & chat short forms + version/tech tokens
+    const std::vector<std::wstring> shortForms = {
+        L"wfh", L"ooo", L"eod", L"eow", L"q1", L"q4", L"tldr", L"afaik", L"lmk", L"tysm",
+        L"gpt4", L"llama3", L"utf8", L"sha256", L"arm64", L"k8s", L"b2b", L"step1", L"tier1",
+        L"--release", L"-rf", L"#tag", L"@handle", L"worktree", L"codebase", L"subtask", L"precompute",
+        L"useState", L"getUserName", L"handleClick", L"UndoStateMachine"
+    };
+    for (const auto& sf : shortForms) {
+        auto res = correctWord(sf, dict, cfg);
+        EXPECT_FALSE(res.didCorrect) << "Short form / tech token should stay untouched";
+        EXPECT_EQ(res.corrected, sf);
+    }
+
+    // Possessives & hyphenated compounds
+    EXPECT_EQ(correctWord(L"monday's", dict, cfg).corrected, L"Monday's");
+    EXPECT_EQ(correctWord(L"california's", dict, cfg).corrected, L"California's");
+    EXPECT_EQ(correctWord(L"tommorow's", dict, cfg).corrected, L"tomorrow's");
+    EXPECT_FALSE(correctWord(L"Cofactor's", dict, cfg).didCorrect);
+    EXPECT_FALSE(correctWord(L"IBM's", dict, cfg).didCorrect);
+    EXPECT_FALSE(correctWord(L"co-op", dict, cfg).didCorrect);
+    EXPECT_FALSE(correctWord(L"on-device", dict, cfg).didCorrect);
+    EXPECT_FALSE(correctWord(L"lock-free", dict, cfg).didCorrect);
+    EXPECT_EQ(correctWord(L"real-tiem", dict, cfg).corrected, L"real-time");
+    EXPECT_EQ(correctWord(L"mid-december", dict, cfg).corrected, L"mid-December");
+
+    // 3-letter sticky shift & inverted CapsLock
+    EXPECT_EQ(correctWord(L"THe", dict, cfg).corrected, L"The");
+    EXPECT_EQ(correctWord(L"ANd", dict, cfg).corrected, L"And");
+    EXPECT_EQ(correctWord(L"YOu", dict, cfg).corrected, L"You");
+    EXPECT_FALSE(correctWord(L"IDs", dict, cfg).didCorrect);
+    EXPECT_FALSE(correctWord(L"MHz", dict, cfg).didCorrect);
+    EXPECT_EQ(correctWord(L"hELLO", dict, cfg).corrected, L"Hello");
+    EXPECT_EQ(correctWord(L"tHIS", dict, cfg).corrected, L"This");
+    EXPECT_FALSE(correctWord(L"mRNA", dict, cfg).didCorrect);
+    EXPECT_FALSE(correctWord(L"eGPU", dict, cfg).didCorrect);
 }
 
 

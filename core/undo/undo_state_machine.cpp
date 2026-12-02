@@ -1,10 +1,26 @@
 #include "core/undo/undo_state_machine.h"
+#include <cwctype>
+
+static std::wstring toLowerKey(const std::wstring& s) {
+    std::wstring out;
+    out.reserve(s.size());
+    for (wchar_t c : s) {
+        out.push_back(static_cast<wchar_t>(std::towlower(c)));
+    }
+    return out;
+}
 
 UndoStateMachine::UndoStateMachine() = default;
 
 CorrectResult UndoStateMachine::onWordCorrected(const std::wstring& original, const std::wstring& corrected) {
     CorrectResult res;
     if (state_ == State::Suppressed && suppressedWord_ == original) {
+        res.suppressed = true;
+        return res;
+    }
+
+    auto rejIt = sessionRejectCounts_.find(toLowerKey(original));
+    if (rejIt != sessionRejectCounts_.end() && rejIt->second >= 2) {
         res.suppressed = true;
         return res;
     }
@@ -33,6 +49,10 @@ UndoActionResult UndoStateMachine::onBackspace() {
         action.correctedText = lastCorrected_;
         state_ = State::Suppressed;
         suppressedWord_ = lastOriginal_;
+
+        if (sessionRejectCounts_.size() < 128 || sessionRejectCounts_.count(toLowerKey(lastOriginal_)) > 0) {
+            sessionRejectCounts_[toLowerKey(lastOriginal_)]++;
+        }
         return action;
     }
     if (state_ == State::EligibleForGhostUndo) {
@@ -57,4 +77,5 @@ void UndoStateMachine::reset() {
     lastOriginal_.clear();
     lastCorrected_.clear();
     suppressedWord_.clear();
+    sessionRejectCounts_.clear();
 }

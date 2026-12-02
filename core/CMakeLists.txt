@@ -2,6 +2,7 @@
 
 add_library(core_lib STATIC
     buffers/buffer_gate.cpp
+    buffers/sentence_tracker.cpp
     buffers/word_boundary.cpp
     config/config_json.cpp
     injection/token_validation.cpp

@@ -26,6 +26,7 @@ using PlatformInjector = WinInjector;
 #include "core/tier1/symspell_dict.h"
 #include "core/undo/undo_state_machine.h"
 #include "core/buffers/buffers.h"
+#include "core/buffers/sentence_tracker.h"
 #include "core/ghost/ghost_session.h"
 #include "core/predict/ngram_predictor.h"
 #include "core/reliability/privacy_logger.h"
@@ -124,7 +125,7 @@ private:
     void popDocumentHistory(size_t count);
 
     int currentWordToken_ = 0;
-    bool isSentenceStart_ = true;
+    SentenceTracker sentenceTracker_;
     bool currentWordFromGhost_ = false;
     bool lastKnownDarkMode_ = false;
     AppConfig cachedConfig_;

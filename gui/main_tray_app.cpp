@@ -789,7 +789,7 @@ void MainTrayApp::scheduleGhostPrediction(bool typeThroughOnly, const std::wstri
     req.partialWord = currentWord_.chars;
     req.documentHistory = documentHistory_;
     req.typeThroughRemaining = typeThroughText;
-    req.isSentenceStart = isSentenceStart_;
+    req.isSentenceStart = sentenceTracker_.isSentenceStart();
     req.typeThroughOnly = typeThroughOnly;
     req.settleMs = settleMs;
     req.config = cachedConfig_;
@@ -1246,6 +1246,7 @@ bool MainTrayApp::onRawKeyEvent(const RawKeyEvent& ev, bool isActiveTap) {
         contextWindow_.words.clear();
         sentenceBuffer_.words.clear();
         documentHistory_.clear();
+        sentenceTracker_.resetToSentenceStart();
         undoSM_.reset();
     }
 
@@ -1255,6 +1256,7 @@ bool MainTrayApp::onRawKeyEvent(const RawKeyEvent& ev, bool isActiveTap) {
         dismissGhost();
         currentWord_.chars.clear();
         currentWordFromGhost_ = false;
+        sentenceTracker_.resetMidSentence();
         undoSM_.onOtherKey();
         currentWordToken_++;
         injector_.setValidToken(InjectionOp::TIER1, currentWordToken_);
@@ -1335,7 +1337,11 @@ bool MainTrayApp::onRawKeyEvent(const RawKeyEvent& ev, bool isActiveTap) {
             currentWordFromGhost_ = !currentWord_.chars.empty();
             if (!acceptedChunk.empty()) {
                 wchar_t lastC = acceptedChunk.back();
-                isSentenceStart_ = (lastC == L'.' || lastC == L'!' || lastC == L'?');
+                if (lastC == L'.' || lastC == L'!' || lastC == L'?') {
+                    sentenceTracker_.onWordBoundary(L"", lastC);
+                } else {
+                    sentenceTracker_.resetMidSentence();
+                }
             }
 
             if (remainingVisible.empty()) {
@@ -1343,7 +1349,7 @@ bool MainTrayApp::onRawKeyEvent(const RawKeyEvent& ev, bool isActiveTap) {
                 lastRenderedCaretX_.store(0.0, std::memory_order_relaxed);
                 lastRenderedCaretY_.store(0.0, std::memory_order_relaxed);
                 // Chain next curated phrase continuation immediately after Tab accept (matches website simulator)
-                if (!isSentenceStart_ && (!currentWord_.chars.empty() || !contextWindow_.words.empty())) {
+                if (!sentenceTracker_.isSentenceStart() && (!currentWord_.chars.empty() || !contextWindow_.words.empty())) {
                     int settle = std::clamp(static_cast<int>(acceptedChunk.size()) * 2 + 10, 12, 24);
                     scheduleGhostPrediction(false, L"", settle, 0.0, /*afterAcceptChain=*/true);
                 }
@@ -1380,6 +1386,7 @@ bool MainTrayApp::onRawKeyEvent(const RawKeyEvent& ev, bool isActiveTap) {
         dismissGhost();
         currentWord_.chars.clear();
         currentWordFromGhost_ = false;
+        sentenceTracker_.resetMidSentence();
         undoSM_.onOtherKey();
         currentWordToken_++;
         injector_.setValidToken(InjectionOp::TIER1, currentWordToken_);
@@ -1395,6 +1402,7 @@ bool MainTrayApp::onRawKeyEvent(const RawKeyEvent& ev, bool isActiveTap) {
         dismissGhost();
         currentWord_.chars.clear();
         currentWordFromGhost_ = false;
+        sentenceTracker_.resetMidSentence();
         undoSM_.onOtherKey();
         currentWordToken_++;
         injector_.setValidToken(InjectionOp::TIER1, currentWordToken_);
@@ -1421,7 +1429,7 @@ bool MainTrayApp::onRawKeyEvent(const RawKeyEvent& ev, bool isActiveTap) {
         undoSM_.onOtherKey();
         currentWordToken_++;
         injector_.setValidToken(InjectionOp::TIER1, currentWordToken_);
-        isSentenceStart_ = true;
+        sentenceTracker_.onNewline();
         return false;
     }
 
@@ -1431,6 +1439,7 @@ bool MainTrayApp::onRawKeyEvent(const RawKeyEvent& ev, bool isActiveTap) {
         dismissGhost();
         currentWord_.chars.clear();
         currentWordFromGhost_ = false;
+        sentenceTracker_.resetMidSentence();
         undoSM_.onOtherKey();
         currentWordToken_++;
         injector_.setValidToken(InjectionOp::TIER1, currentWordToken_);
@@ -1446,6 +1455,7 @@ bool MainTrayApp::onRawKeyEvent(const RawKeyEvent& ev, bool isActiveTap) {
 }
 
 void MainTrayApp::handleCharacter(wchar_t ch) {
+    sentenceTracker_.onCharacter(ch);
     currentWord_.chars.push_back(ch);
     appendDocumentHistory(std::wstring(1, ch));
     undoSM_.onOtherKey();
@@ -1598,11 +1608,7 @@ bool MainTrayApp::handleWordBoundary(wchar_t delimiter, bool isActiveTap) {
         dismissGhost();
         appendDocumentHistory(std::wstring(1, delimiter));
         undoSM_.onOtherKey();
-        if (delimiter == L'.' || delimiter == L'!' || delimiter == L'?' || delimiter == L'\n') {
-            isSentenceStart_ = true;
-        } else if (delimiter == L',' || delimiter == L';' || delimiter == L':') {
-            isSentenceStart_ = false;
-        }
+        sentenceTracker_.onEmptyBoundary(delimiter);
         return false;
     }
 
@@ -1612,16 +1618,19 @@ bool MainTrayApp::handleWordBoundary(wchar_t delimiter, bool isActiveTap) {
     const bool skipAutocorrectFromGhost = currentWordFromGhost_;
     currentWordFromGhost_ = false;
 
+    const bool sentenceStartNow = sentenceTracker_.isSentenceStart();
+    const bool inTechSpan = sentenceTracker_.isInTechnicalSpan();
+
     std::wstring wordForContext = word;
     std::wstring prevWord = L"";
-    if (!isSentenceStart_ && !contextWindow_.words.empty()) {
+    if (!sentenceStartNow && !inTechSpan && !contextWindow_.words.empty()) {
         prevWord = contextWindow_.words.back();
     }
 
     bool swallowedDelimiter = false;
     CorrectionResult correction{};
-    if (!skipAutocorrectFromGhost) {
-        correction = correctWord(word, dict_, cachedConfig_, isSentenceStart_, prevWord);
+    if (!skipAutocorrectFromGhost && !inTechSpan) {
+        correction = correctWord(word, dict_, cachedConfig_, sentenceStartNow, prevWord, delimiter);
     }
 
     if (correction.didCorrect) {
@@ -1674,12 +1683,8 @@ bool MainTrayApp::handleWordBoundary(wchar_t delimiter, bool isActiveTap) {
         }
     }
 
-    // Update sentence state for next word
-    if (delimiter == L'.' || delimiter == L'!' || delimiter == L'?' || delimiter == L'\n') {
-        isSentenceStart_ = true;
-    } else {
-        isSentenceStart_ = false;
-    }
+    // Update sentence & domain-span state for next word
+    sentenceTracker_.onWordBoundary(wordForContext, delimiter);
 
     contextWindow_.words.push_back(std::move(wordForContext));
     if (contextWindow_.words.size() > 5) {
