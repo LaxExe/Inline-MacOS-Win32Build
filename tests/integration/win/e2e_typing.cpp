@@ -2,6 +2,7 @@
 // complete Inline runtime (hook, field detection, engine, SendInput) runs exactly as it does in the app.
 #include <gtest/gtest.h>
 #include "platform/win/app/win_runtime.h"
+#include "tests/integration/flicker_page.h"
 #include "tests/unit/engine_harness.h"
 #include "core/text/utf.h"
 #include "platform/win/focus/uia_text.h"
@@ -14,11 +15,52 @@ namespace {
 constexpr wchar_t kTargetClass[] = L"InlineE2ETarget";
 constexpr UINT kMsgFocus = WM_APP + 10; // wParam = field index
 constexpr UINT kMsgReveal = WM_APP + 11; // copy a field into the window title; Windows hides passwords from other processes
+constexpr UINT kMsgFlicker = WM_APP + 12; // put how visible recent fixes were into the window title, and start over
 enum Field { kEdit = 0, kRich = 1, kPassword = 2, kMultiline = 3, kFieldCount = 4 };
 
 // ----- target process ---------------------------------------------------------------------------------------
 
+// How long a fix was visibly unfinished: from its first deletion until the text ends in a space again.
+struct FixTimer {
+    bool fixing = false;
+    int lastLength = 0, fixes = 0;
+    LONGLONG start = 0, total = 0, worst = 0;
+
+    static LONGLONG nowUs() {
+        LARGE_INTEGER t, f;
+        QueryPerformanceCounter(&t);
+        QueryPerformanceFrequency(&f);
+        return t.QuadPart * 1000000 / f.QuadPart;
+    }
+    void changed(HWND box) {
+        wchar_t text[4096] = {};
+        const int n = GetWindowTextW(box, text, 4096);
+        if (!fixing && n < lastLength) {
+            fixing = true;
+            start = nowUs();
+        } else if (fixing && n > 0 && text[n - 1] == L' ') {
+            fixing = false;
+            ++fixes;
+            total += nowUs() - start;
+            worst = std::max(worst, nowUs() - start);
+        }
+        lastLength = n;
+    }
+};
+
 LRESULT CALLBACK targetProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
+    static FixTimer timer;
+    if (msg == WM_COMMAND && HIWORD(wp) == EN_CHANGE) {
+        timer.changed(reinterpret_cast<HWND>(lp));
+        return 0;
+    }
+    if (msg == kMsgFlicker) {
+        wchar_t report[128];
+        swprintf(report, 128, L"fix:%d avg:%lld max:%lld;", timer.fixes, timer.total / std::max(1, timer.fixes), timer.worst);
+        SetWindowTextW(w, report);
+        timer = {};
+        return 1;
+    }
     if (msg == kMsgFocus) {
         SetForegroundWindow(w);
         SetFocus(GetDlgItem(w, 100 + static_cast<int>(wp)));
@@ -54,6 +96,7 @@ int runTarget() {
     };
     child(kEdit, L"EDIT", ES_AUTOHSCROLL, 10, 26);
     child(kRich, L"RICHEDIT50W", ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN, 50, 160);
+    SendMessageW(GetDlgItem(w, 100 + kRich), EM_SETEVENTMASK, 0, ENM_CHANGE);
     child(kPassword, L"EDIT", ES_PASSWORD | ES_AUTOHSCROLL, 220, 26);
     child(kMultiline, L"EDIT", ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN | WS_VSCROLL, 260, 200);
     MSG m;
@@ -605,6 +648,54 @@ TEST_F(RealApps, Edge) {
            L"--disable-sync --user-data-dir=\"" + dir + L"\\edge-profile\" --app=\"file:///" + dir + L"/e2e_page.html\"", "msedge.exe");
     if (!IsSkipped()) exercise();
 }
+// ----- how much of a fix is visible -------------------------------------------------------------------------
+
+TEST_F(E2E, FlickerInNativeTextBoxes) {
+    if (!rt) GTEST_SKIP();
+    for (int field : {kEdit, kRich}) {
+        focus(field);
+        SendMessageW(target, kMsgFlicker, 0, 0);
+        delayMs = 40;
+        const std::string typed = kFlickerTyped, fixed = kFlickerFixed;
+        for (int i = 0; i < 3; ++i) type(std::wstring(typed.begin(), typed.end()));
+        EXPECT_EQ(textOf(field).substr(0, fixed.size()), std::wstring(fixed.begin(), fixed.end()));
+        SendMessageW(target, kMsgFlicker, 0, 0);
+        wchar_t report[256] = {};
+        GetWindowTextW(target, report, 256);
+        std::cout << "[ flicker ] " << (field == kEdit ? "text box " : "rich text") << "   " << wideToUtf8(report) << "\n";
+    }
+}
+
+struct BrowserFlicker : RealApps {
+    void measure(int busyMs) {
+        const std::string name = "flicker" + std::to_string(busyMs);
+        writeFlickerPage(name + ".html", busyMs);
+        wchar_t cwd[1024];
+        GetCurrentDirectoryW(1024, cwd);
+        const std::wstring dir = cwd, page(name.begin(), name.end());
+        launch(L"\"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe\" --no-first-run --no-default-browser-check "
+               L"--disable-sync --user-data-dir=\"" + dir + L"\\profile-" + page + L"\" --app=\"file:///" + dir + L"/" + page + L".html\"",
+               "msedge.exe");
+        if (IsSkipped() || !rt) return;
+        for (int i = 0; i < 100 && !textBoxHasFocus(); ++i) Sleep(200);
+        ASSERT_TRUE(textBoxHasFocus());
+        Sleep(500);
+        waitSafe();
+        delayMs = 40 + busyMs;
+        const std::string typed = kFlickerTyped;
+        for (int i = 0; i < 3; ++i) type(std::wstring(typed.begin(), typed.end()));
+        Sleep(1000);
+        wchar_t title[512] = {};
+        GetWindowTextW(GetForegroundWindow(), title, 512);
+        const std::string report = wideToUtf8(title);
+        std::cout << "[ flicker ] Edge, busy " << busyMs << " ms   " << report << "\n";
+        EXPECT_NE(report.find("fix:"), std::string::npos);
+        EXPECT_EQ(report.find("fix:0 "), std::string::npos) << "nothing was corrected";
+    }
+};
+TEST_F(BrowserFlicker, InALightPage) { measure(0); }
+TEST_F(BrowserFlicker, InAHeavyPage) { measure(5); }
+
 // The page has just loaded and the browser has not built its accessibility tree yet: the riskiest moment.
 TEST_F(RealApps, EdgePasswordBoxOnAFreshPage) {
     std::ofstream("e2e_pw.html") << "<!doctype html><title>start</title><input id=p type=password autofocus>"

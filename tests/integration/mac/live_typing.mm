@@ -3,6 +3,7 @@
 #include <gtest/gtest.h>
 #include "platform/mac/permissions.h"
 #include "platform/platform_runtime.h"
+#include "tests/integration/flicker_page.h"
 #include "tests/unit/engine_harness.h"
 #import <Carbon/Carbon.h>
 #import <Cocoa/Cocoa.h>
@@ -20,6 +21,10 @@ enum Field { kTextField = 0, kTextView = 1, kSecretBox = 2 };
 @interface Target : NSObject <NSApplicationDelegate>
 @property NSWindow* window;
 @property NSArray<NSView*>* boxes;
+// How long, and across how many screen updates, a fix in the text view was visibly unfinished.
+@property BOOL fixing;
+@property NSUInteger lastLength, fixes, halfUpdates;
+@property CFTimeInterval fixStart, totalTime, worstTime;
 @end
 @implementation Target
 - (void)applicationDidFinishLaunching:(NSNotification*)note {
@@ -39,6 +44,10 @@ enum Field { kTextField = 0, kTextView = 1, kSecretBox = 2 };
     NSSecureTextField* secret = [[NSSecureTextField alloc] initWithFrame:NSMakeRect(10, 40, 680, 26)];
     for (NSView* v in @[field, scroll, secret]) [self.window.contentView addSubview:v];
     self.boxes = @[field, view, secret];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(textChanged:) name:NSTextDidChangeNotification object:view];
+    CFRunLoopObserverRef commits = CFRunLoopObserverCreateWithHandler(nullptr, kCFRunLoopBeforeWaiting, true, INT_MAX,
+        ^(CFRunLoopObserverRef, CFRunLoopActivity) { if (self.fixing) self.halfUpdates += 1; });
+    CFRunLoopAddObserver(CFRunLoopGetMain(), commits, kCFRunLoopCommonModes);
     [self.window makeKeyAndOrderFront:nil];
     [NSApp activateIgnoringOtherApps:YES];
     std::thread([self] {
@@ -49,6 +58,20 @@ enum Field { kTextField = 0, kTextView = 1, kSecretBox = 2 };
         }
         _exit(0);
     }).detach();
+}
+- (void)textChanged:(NSNotification*)note {
+    NSString* s = ((NSTextView*)note.object).string;
+    const CFTimeInterval now = NSProcessInfo.processInfo.systemUptime;
+    if (!self.fixing && s.length < self.lastLength) {
+        self.fixing = YES;
+        self.fixStart = now;
+    } else if (self.fixing && [s hasSuffix:@" "]) {
+        self.fixing = NO;
+        self.fixes += 1;
+        self.totalTime += now - self.fixStart;
+        self.worstTime = MAX(self.worstTime, now - self.fixStart);
+    }
+    self.lastLength = s.length;
 }
 - (void)run:(NSString*)cmd {
     NSArray<NSString*>* parts = [cmd componentsSeparatedByString:@"|"];
@@ -70,6 +93,12 @@ enum Field { kTextField = 0, kTextView = 1, kSecretBox = 2 };
     } else if ([parts[0] isEqualToString:@"get"]) {
         reply = isView ? ((NSTextView*)box).string : ((NSTextField*)box).stringValue;
         reply = [reply stringByReplacingOccurrencesOfString:@"\n" withString:@"\\n"];
+    } else if ([parts[0] isEqualToString:@"flicker"]) {
+        reply = [NSString stringWithFormat:@"fix:%lu half:%lu avg:%.0f max:%.0f;", self.fixes, self.halfUpdates,
+                 1e6 * self.totalTime / MAX(self.fixes, 1u), 1e6 * self.worstTime];
+        self.fixing = NO;
+        self.fixes = self.halfUpdates = self.lastLength = 0;
+        self.totalTime = self.worstTime = 0;
     }
     std::printf("%s\n", reply.UTF8String);
     std::fflush(stdout);
@@ -354,6 +383,70 @@ TEST_F(Live, SoakMatchesTheSimulatorExactly) {
         EXPECT_EQ(textOf(kTextView), std::string(sim.text().begin(), sim.text().end())) << "round " << round;
     }
 }
+
+// ----- how much of a fix is visible -------------------------------------------------------------------------------
+
+TEST_F(Live, FlickerInANativeTextView) {
+    ask("flicker|1");
+    focus(kTextView);
+    delayMs = 40;
+    for (int i = 0; i < 3; ++i) type(kFlickerTyped);
+    usleep(300000);
+    std::cout << "[ flicker ] native text view   " << ask("flicker|1") << "\n";
+    EXPECT_EQ(textOf(kTextView).substr(0, std::string(kFlickerFixed).size()), kFlickerFixed);
+}
+
+struct Browser : Live {
+    static std::string frontTitle(pid_t pid) {
+        std::string out;
+        AXUIElementRef app = AXUIElementCreateApplication(pid);
+        AXUIElementSetMessagingTimeout(app, 1.0f);
+        CFTypeRef window = nullptr, title = nullptr;
+        if (AXUIElementCopyAttributeValue(app, kAXFocusedWindowAttribute, &window) == kAXErrorSuccess && window) {
+            if (AXUIElementCopyAttributeValue(static_cast<AXUIElementRef>(window), kAXTitleAttribute, &title) == kAXErrorSuccess && title) {
+                out = [(__bridge NSString*)title UTF8String];
+                CFRelease(title);
+            }
+            CFRelease(window);
+        }
+        CFRelease(app);
+        return out;
+    }
+    static void measure(int busyMs) {
+        NSString* chrome = @"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+        if (![NSFileManager.defaultManager isExecutableFileAtPath:chrome]) GTEST_SKIP() << "Chrome is not installed";
+        const std::string name = "flicker" + std::to_string(busyMs);
+        writeFlickerPage(name + ".html", busyMs);
+        NSString* dir = NSFileManager.defaultManager.currentDirectoryPath;
+        NSTask* browser = [NSTask new];
+        browser.executableURL = [NSURL fileURLWithPath:chrome];
+        browser.arguments = @[@"--no-first-run", @"--no-default-browser-check", @"--use-mock-keychain", @"--disable-sync",
+            [NSString stringWithFormat:@"--user-data-dir=%@/profile-%s", dir, name.c_str()],
+            [NSString stringWithFormat:@"--app=file://%@/%s.html", dir, name.c_str()]];
+        browser.standardError = NSFileHandle.fileHandleWithNullDevice;
+        ASSERT_TRUE([browser launchAndReturnError:nil]);
+        const pid_t pid = browser.processIdentifier;
+        for (int i = 0; i < 150 && frontTitle(pid).find("fix:0") == std::string::npos; ++i) usleep(100000);
+        EXPECT_NE(frontTitle(pid).find("fix:0"), std::string::npos) << "the page never loaded: " << frontTitle(pid);
+        [[NSRunningApplication runningApplicationWithProcessIdentifier:pid] activateWithOptions:NSApplicationActivateAllWindows];
+        usleep(1500000);
+        rt->engine().requestClear();
+        rt->engine().notifyCaretJump(CaretJump::Focus);
+        usleep(300000);
+        delayMs = 40 + busyMs;
+        for (int i = 0; i < 3; ++i) type(kFlickerTyped);
+        usleep(1000000);
+        const std::string report = frontTitle(pid);
+        std::cout << "[ flicker ] Chrome, busy " << busyMs << " ms   " << report << "\n";
+        EXPECT_NE(report.find("fix:"), std::string::npos);
+        EXPECT_EQ(report.find("fix:0 "), std::string::npos) << "nothing was corrected";
+        [browser terminate];
+        [browser waitUntilExit];
+        usleep(500000);
+    }
+};
+TEST_F(Browser, FlickerInALightPage) { measure(0); }
+TEST_F(Browser, FlickerInAHeavyPage) { measure(5); }
 
 int main(int argc, char** argv) {
     if (argc > 1 && std::string(argv[1]) == "--target") return runTarget();
