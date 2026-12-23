@@ -26,6 +26,7 @@ public:
     std::string selectedText() override;
     bool replaceSelection(const std::string& text) override;
     PredictorInfo predictorInfo() override;
+    App currentApp() override;
     void shutdownPredictor() override { predictor_.shutdownHelper(); }
     void setOwnFieldInspector(std::function<bool(OwnField&)> fn) override;
 
@@ -39,6 +40,9 @@ private:
     EnginePorts makePorts();
     std::function<bool(OwnField&)> ownField_;
     std::mutex ownFieldMutex_;
+    std::mutex lastAppMutex_;
+    AppIdentity lastApp_; // last foreground app that is neither Inline nor the taskbar
+    void rememberForegroundApp();
     bool started_ = false;
     bool fineTimer_ = false;
 

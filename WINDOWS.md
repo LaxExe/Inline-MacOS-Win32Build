@@ -5,7 +5,7 @@ Needs 64-bit Windows 10 version 2004 or later.
 
 ## Install
 
-Run `Inline-v1.13.0-Windows-Setup.exe`. It installs for your user only and needs no administrator password.
+Run `Inline-v1.14.0-Windows-Setup.exe`. It installs for your user only and needs no administrator password.
 The installer is not code-signed yet, so Windows SmartScreen shows a warning the first time.
 
 | Action | Shortcut |

@@ -94,6 +94,13 @@ CGEventRef MacKeyboardHook::eventTapCallback(CGEventTapProxy proxy, CGEventType 
     raw.timestampNs = CGEventGetTimestamp(event);
     raw.isAutorepeat = (CGEventGetIntegerValueField(event, kCGKeyboardEventAutorepeat) != 0);
 
+    if (raw.keyCode == 0) {
+        UniChar text[4] = {};
+        UniCharCount length = 0;
+        CGEventKeyboardGetUnicodeString(event, 4, &length, text);
+        raw.payload = length > 1 ? 0xFFFF : length == 1 ? text[0] : 0;
+    }
+
     const bool activeTap = self->isActiveTap_.load(std::memory_order_relaxed);
     bool swallow = (type == kCGEventKeyDown && raw.keyCode == 48 /* kVK_Tab */ &&
                     self->shouldInterceptTab_ && self->shouldInterceptTab_());

@@ -173,6 +173,72 @@ TEST_F(Typing, ProtectedWordsAreNeverOfferedAsCorrections) {
     }
 }
 
+// --- Text shortcuts, recent corrections, learning -------------------------------------------------------------
+
+TEST_F(Typing, TextShortcutsExpandAndUndo) {
+    AppConfig cfg;
+    cfg.replacements = {{"omw", "on my way"}, {"addr", "12 King St, Toronto"}, {"teh", "TEH!"}};
+    h.engine.setConfig(cfg);
+    h.type(L"hi omw. addr, ok Omw ");
+    EXPECT_EQ(h.text(), L"Hi on my way. 12 King St, Toronto, ok On my way ");
+    h.press(KeyCode::Backspace);
+    EXPECT_EQ(h.text(), L"Hi on my way. 12 King St, Toronto, ok Omw");
+    h.type(L" and teh ");
+    EXPECT_EQ(h.text().substr(h.text().size() - 5), L"TEH! ") << "the user's own shortcut beats the dictionary";
+}
+TEST_F(Typing, TextShortcutsNeverFireInsideALongerOrHalfSeenWord) {
+    AppConfig cfg;
+    cfg.replacements = {{"omw", "on my way"}};
+    h.engine.setConfig(cfg);
+    open(L"see x", 5);
+    h.type(L"omw omwx ");
+    EXPECT_EQ(h.text().substr(0, 9), L"see xomw ");
+    EXPECT_EQ(h.text().find(L"on my way"), std::wstring::npos);
+}
+TEST_F(Typing, UnusableShortcutTriggersAreIgnored) {
+    EXPECT_FALSE(isUsableTrigger(L""));
+    EXPECT_FALSE(isUsableTrigger(L"two words"));
+    EXPECT_FALSE(isUsableTrigger(L"a.b"));
+    EXPECT_TRUE(isUsableTrigger(L"@@"));
+    AppConfig cfg;
+    cfg.replacements = {{"", "x"}, {"a b", "x"}, {"ok", ""}};
+    h.engine.setConfig(cfg);
+    h.type(L"it is ok ");
+    EXPECT_EQ(h.text(), L"It is ok ");
+}
+TEST_F(Typing, RecentCorrectionsListRealFixesNewestFirst) {
+    h.engine.forgetRecentCorrections();
+    h.type(L"hello teh cat recieved it teh ");
+    h.press(KeyCode::Backspace); // undone, so no longer listed
+    h.engine.requestClear();     // opening the menu clears typing buffers but must keep this list
+    const auto r = h.engine.recentCorrections();
+    ASSERT_EQ(r.size(), 2u);
+    EXPECT_EQ(r[0].original, L"recieved");
+    EXPECT_EQ(r[1].corrected, L"the");
+}
+TEST_F(Typing, UndoingTheSameFixTwiceReportsTheWordOnce) {
+    std::vector<std::wstring> learned;
+    h.engine.setRejectedTwiceHandler([&](const std::wstring& w) { learned.push_back(w); });
+    auto undoOnce = [&] {
+        h.type(L"so wierd ");
+        ASSERT_EQ(h.text().substr(h.text().size() - 6), L"weird ");
+        h.press(KeyCode::Backspace);
+        h.engine.requestClear(); // a pause between the two must not reset the count
+        h.pump();
+        h.type(L"\n");
+    };
+    undoOnce();
+    EXPECT_TRUE(learned.empty());
+    undoOnce();
+    EXPECT_EQ(learned, std::vector<std::wstring>{L"wierd"});
+    AppConfig off;
+    off.learnFromUndo = false;
+    h.engine.setConfig(off);
+    for (int i = 0; i < 2; ++i) { h.type(L"so adress "); h.press(KeyCode::Backspace); h.engine.requestClear(); h.pump(); h.type(L"\n"); }
+    EXPECT_EQ(learned.size(), 1u);
+    h.engine.setRejectedTwiceHandler(nullptr);
+}
+
 // --- Safety ------------------------------------------------------------------------------------------------
 
 TEST_F(Typing, NeverTouchesOrRemembersPasswords) {

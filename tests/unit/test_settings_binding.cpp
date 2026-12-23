@@ -185,3 +185,28 @@ TEST(SettingsBinding, SettingsDialogRendersWithoutWidthSpillover) {
         darkPx.save(outDir + QString("/settings_page_%1_dark.png").arg(page), "PNG");
     }
 }
+
+TEST(SettingsBinding, TextShortcutsAreValidatedUpdatedAndSaved) {
+    ensureApp();
+    SettingsDialog dlg;
+    EXPECT_FALSE(dlg.addTextShortcut("two words", "x"));
+    EXPECT_FALSE(dlg.addTextShortcut("ok", "  "));
+    EXPECT_TRUE(dlg.addTextShortcut("omw", "on my way"));
+    EXPECT_TRUE(dlg.addTextShortcut("OMW", "on my way now")); // same code: replaces, never duplicates
+    {
+        std::lock_guard<std::mutex> lock(configMutex);
+        ASSERT_EQ(sharedConfig.replacements.size(), 1u);
+        EXPECT_EQ(sharedConfig.replacements[0].to, "on my way now");
+    }
+    dlg.removeTextShortcut("omw");
+    std::lock_guard<std::mutex> lock(configMutex);
+    EXPECT_TRUE(sharedConfig.replacements.empty());
+}
+TEST(SettingsBinding, SearchFindsSettingsByWhatTheyDoNotJustPageNames) {
+    ensureApp();
+    SettingsDialog dlg;
+    EXPECT_TRUE(dlg.pageMatchesSearch(0, "backspace"));  // single-key undo, on General
+    EXPECT_TRUE(dlg.pageMatchesSearch(1, "capitalization"));
+    EXPECT_TRUE(dlg.pageMatchesSearch(8, "short code"));
+    EXPECT_FALSE(dlg.pageMatchesSearch(3, "backspace"));
+}

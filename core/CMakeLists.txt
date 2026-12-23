@@ -17,6 +17,7 @@ add_library(core_lib STATIC
     reliability/privacy_logger.cpp
     engine/typing_engine.cpp
     engine/typing_engine_ghost.cpp
+    stats/usage_stats.cpp
     ghost/ghost_layout.cpp
     ghost/ghost_session.cpp
     predict/token_healing.cpp

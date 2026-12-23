@@ -1,8 +1,8 @@
 #include <winver.h>
 IDI_ICON1 ICON "AppIcon.ico"
 VS_VERSION_INFO VERSIONINFO
- FILEVERSION 1,13,0,0
- PRODUCTVERSION 1,13,0,0
+ FILEVERSION 1,14,0,0
+ PRODUCTVERSION 1,14,0,0
  FILEOS 0x40004L
  FILETYPE 0x1L
 BEGIN
@@ -12,11 +12,11 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "LaxExe"
             VALUE "FileDescription", "Inline"
-            VALUE "FileVersion", "1.13.0"
+            VALUE "FileVersion", "1.14.0"
             VALUE "InternalName", "Inline"
             VALUE "OriginalFilename", "Inline.exe"
             VALUE "ProductName", "Inline"
-            VALUE "ProductVersion", "1.13.0"
+            VALUE "ProductVersion", "1.14.0"
         END
     END
     BLOCK "VarFileInfo"

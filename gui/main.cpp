@@ -60,7 +60,8 @@ int main(int argc, char* argv[]) {
     QApplication app(argc, argv);
     app.setApplicationName("Inline");
     app.setQuitOnLastWindowClosed(false);
-    const bool background = app.arguments().contains("--background"); // started with Windows: stay out of the way
+    // Started by the system at login: stay out of the way.
+    const bool background = app.arguments().contains("--background") || startedAtLogin();
 
     PrivacyLogger::instance().init("Inline");
     int previousOnboardingVersion = 3;

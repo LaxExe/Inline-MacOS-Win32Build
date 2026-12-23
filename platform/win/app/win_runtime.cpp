@@ -41,7 +41,7 @@ WinRuntime::WinRuntime()
                         [this]() { engine_.notifyCaretJump(CaretJump::Untracked); }}),
       monitor_({[this]() { engine_.notifyCaretJump(CaretJump::Click); },
                 [this]() { engine_.dismissGhost(); },
-                [this]() { field_.onForegroundChanged(); },
+                [this]() { field_.onForegroundChanged(); rememberForegroundApp(); },
                 [this]() { field_.onFocusEvent(); },
                 [this]() {
                     // Windows can drop low-level hooks across sleep, lock and remote sessions.
@@ -82,6 +82,7 @@ bool WinRuntime::start() {
     setKeyboardHookHealthy(ok);
     PrivacyLogger::instance().logEvent("KeyboardHookInstalled", 0, ok ? 0 : static_cast<int>(GetLastError()));
     field_.onForegroundChanged();
+    rememberForegroundApp();
     return ok;
 }
 
@@ -101,6 +102,29 @@ uint32_t WinRuntime::registerHotkey(KeyCode key, ModifierFlags mods, std::functi
     return hotkeys_.add(key, mods, std::move(callback));
 }
 void WinRuntime::unregisterHotkey(uint32_t id) { hotkeys_.remove(id); }
+
+void WinRuntime::rememberForegroundApp() {
+    const HWND fg = GetForegroundWindow();
+    wchar_t cls[64] = {};
+    GetClassNameW(fg, cls, 64);
+    const std::wstring name = cls;
+    if (name == L"Shell_TrayWnd" || name == L"NotifyIconOverflowWindow" || name == L"TopLevelWindowForOverflowXamlIsland") return;
+    AppIdentity app = identifyWindow(fg);
+    if (app.exe.empty() || app.pid == GetCurrentProcessId()) return;
+    std::lock_guard<std::mutex> lock(lastAppMutex_);
+    lastApp_ = std::move(app);
+}
+
+PlatformRuntime::App WinRuntime::currentApp() {
+    AppIdentity app;
+    {
+        std::lock_guard<std::mutex> lock(lastAppMutex_);
+        app = lastApp_;
+    }
+    InstalledAppInfo info;
+    if (app.exe.empty() || !resolveAppBundleInfo(app.path, info)) return {};
+    return {info.bundleId, info.displayName};
+}
 
 PlatformRuntime::PredictorInfo WinRuntime::predictorInfo() {
     return {predictor_.isModelAvailable(), predictor_.isHelperRunning(), predictor_.isCircuitTripped(),

@@ -326,3 +326,13 @@ PowerState currentPowerState() {
     if (!GetSystemPowerStatus(&s)) return {};
     return {s.ACLineStatus == 0, s.SystemStatusFlag == 1};
 }
+
+bool systemAutocorrectIsOn() {
+    DWORD value = 0, size = sizeof(value);
+    return RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Input\\Settings", L"EnableHwkbAutocorrection2",
+                        RRF_RT_REG_DWORD, nullptr, &value, &size) == ERROR_SUCCESS && value == 1;
+}
+
+void openSystemAutocorrectSettings() {
+    ShellExecuteW(nullptr, L"open", L"ms-settings:typing", nullptr, nullptr, SW_SHOWNORMAL);
+}

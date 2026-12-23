@@ -2,6 +2,7 @@
 #include "gui/settings_binding.h"
 #include "gui/permission_dialog.h"
 #include "core/config/config_json.h"
+#include "core/engine/typing_engine.h"
 #include "gui/platform_text.h"
 #include "platform/platform_system.h"
 
@@ -18,6 +19,8 @@
 #include <QDateTime>
 #include <QFileDialog>
 #include <QFileIconProvider>
+#include <QLocale>
+#include <QMessageBox>
 #include <QFileInfo>
 #include <QRegularExpression>
 #include <QSignalBlocker>
@@ -775,6 +778,7 @@ void SettingsDialog::refreshDynamicBadgeStyles() {
     applyStatusBadgeStyle(axStatusBadge_, axGranted_ ? BadgeTone::Success : BadgeTone::Danger);
     applyStatusBadgeStyle(imStatusBadge_, imGranted_ ? BadgeTone::Success : BadgeTone::Danger);
     applyStatusBadgeStyle(vocabCountBadge_, BadgeTone::Neutral);
+    applyStatusBadgeStyle(conflictBadge_, systemAutocorrectIsOn() ? BadgeTone::Info : BadgeTone::Success);
     applyStatusBadgeStyle(excludedSummaryBadge_, BadgeTone::Neutral);
 }
 
@@ -891,6 +895,11 @@ void SettingsDialog::applyTheme(ThemePreviewCard::ThemeMode mode) {
         "  background-color: %5;"
         "  height: 1px;"
         "  border: none;"
+        "}"
+        "#statNumber {"
+        "  font-size: 24px;"
+        "  font-weight: 700;"
+        "  color: %3;"
         "}"
         "#pageHeader {"
         "  font-size: 22px;"
@@ -1159,7 +1168,7 @@ void SettingsDialog::setupUi() {
 
     brandRow->addStretch();
 
-    auto* verPill = new QLabel(tr("v1.13"), sidebarContainer);
+    auto* verPill = new QLabel(QString("v" INLINE_VERSION), sidebarContainer);
     verPill->setObjectName("sidebarVersionPill");
     brandRow->addWidget(verPill);
 
@@ -1181,7 +1190,7 @@ void SettingsDialog::setupUi() {
     sidebarLayout->addWidget(sidebarList_, 1);
 
     // Footer caption at bottom of sidebar
-    auto* versionLabel = new QLabel(tr("Inline %1 \u2022 v1.13").arg(ptext::kPlatform), sidebarContainer);
+    auto* versionLabel = new QLabel(tr("Inline %1 \u2022 v%2").arg(ptext::kPlatform, INLINE_VERSION), sidebarContainer);
     versionLabel->setStyleSheet("font-size: 11px; color: #9CA3AF; padding: 2px 6px; font-weight: 500;");
     sidebarLayout->addWidget(versionLabel);
 
@@ -1200,9 +1209,30 @@ void SettingsDialog::setupUi() {
     pageStack_->addWidget(createExcludedAppsPage());   // 5
     pageStack_->addWidget(createPlaygroundPage());     // 6
     pageStack_->addWidget(createPermissionsPage());    // 7
+    pageStack_->addWidget(createShortcutsPage());      // 8
 
     mainLayout->addWidget(pageStack_, 1);
     sidebarList_->setCurrentRow(1);
+}
+
+// Sidebar rows in order; -1 marks a section heading. Page numbers are fixed, so new pages can go anywhere.
+static constexpr int kRowToPage[] = {-1, 0, 1, 2, 3, -1, 4, 8, 5, -1, 6, 7};
+
+static int sidebarRowForPage(int page) {
+    for (int row = 0; row < static_cast<int>(std::size(kRowToPage)); ++row) if (kRowToPage[row] == page) return row;
+    return -1;
+}
+
+bool SettingsDialog::pageMatchesSearch(int page, const QString& query) const {
+    if (!pageStack_ || page < 0 || page >= pageStack_->count()) return false;
+    // Search what is actually written on the page, so every setting can be found by its own name or description.
+    for (const QLabel* label : pageStack_->widget(page)->findChildren<QLabel*>()) {
+        const QString name = label->objectName();
+        const bool isText = name == "settingRowTitle" || name == "settingRowSubtitle" || name == "pageHeader" ||
+                            name == "pageSubtitle" || name == "sectionHeader";
+        if (isText && label->text().contains(query, Qt::CaseInsensitive)) return true;
+    }
+    return false;
 }
 
 void SettingsDialog::buildSidebar() {
@@ -1225,6 +1255,7 @@ void SettingsDialog::buildSidebar() {
         {IconType::Display,   tr("Appearance"), false},
         {IconType::Book,      tr("CUSTOMIZATION"), true},
         {IconType::Book,      tr("Vocabulary & Slang"), false},
+        {IconType::TextCase,  tr("Text Shortcuts"), false},
         {IconType::Shield,    tr("Excluded Apps"), false},
         {IconType::Terminal,  tr("UTILITIES"), true},
         {IconType::Terminal,  tr("Playground"), false},
@@ -1261,40 +1292,41 @@ void SettingsDialog::setPage(int index) {
     if (!pageStack_) return;
     pageStack_->setCurrentIndex(index);
     if (sidebarList_) {
-        static const int kPageToSidebarRow[] = {1, 2, 3, 4, 6, 7, 9, 10};
-        if (index >= 0 && index < 8) {
+        const int row = sidebarRowForPage(index);
+        if (row >= 0) {
             QSignalBlocker b(sidebarList_);
-            sidebarList_->setCurrentRow(kPageToSidebarRow[index]);
+            sidebarList_->setCurrentRow(row);
             buildSidebar();
         }
     }
 }
 
 void SettingsDialog::onSidebarItemChanged(int index) {
-    int targetPage = 0;
-    if (index == 1) targetPage = 0;
-    else if (index == 2) targetPage = 1;
-    else if (index == 3) targetPage = 2;
-    else if (index == 4) targetPage = 3;
-    else if (index == 6) targetPage = 4;
-    else if (index == 7) targetPage = 5;
-    else if (index == 9) targetPage = 6;
-    else if (index == 10) targetPage = 7;
-    else return;
+    if (index < 0 || index >= static_cast<int>(std::size(kRowToPage)) || kRowToPage[index] < 0) return;
+    const int targetPage = kRowToPage[index];
 
     pageStack_->setCurrentIndex(targetPage);
     buildSidebar();
+    if (searchEdit_ && !searchEdit_->text().isEmpty()) onSearchFilterChanged(searchEdit_->text());
 }
 
 void SettingsDialog::onSearchFilterChanged(const QString& query) {
     QString q = query.trimmed().toLower();
+    int firstMatch = -1;
     for (int i = 0; i < sidebarList_->count(); ++i) {
         auto* item = sidebarList_->item(i);
         if (item->flags() == Qt::NoItemFlags) {
             item->setHidden(!q.isEmpty());
             continue;
         }
-        item->setHidden(!q.isEmpty() && !item->text().toLower().contains(q));
+        const bool match = q.isEmpty() || item->text().toLower().contains(q) || pageMatchesSearch(kRowToPage[i], q);
+        item->setHidden(!match);
+        if (match && firstMatch < 0) firstMatch = i;
+    }
+    if (!q.isEmpty() && firstMatch >= 0 && sidebarList_->currentItem() && sidebarList_->currentItem()->isHidden()) {
+        QSignalBlocker b(sidebarList_); // show the best page at once, keeping focus in the search box
+        sidebarList_->setCurrentRow(firstMatch);
+        pageStack_->setCurrentIndex(kRowToPage[firstMatch]);
     }
 }
 
@@ -1388,6 +1420,26 @@ QWidget* SettingsDialog::createGeneralPage() {
     header->setObjectName("pageHeader");
     layout->addWidget(header);
 
+    auto* statsCard = createSettingCard();
+    auto* statsRow = new QHBoxLayout(statsCard);
+    statsRow->setContentsMargins(18, 14, 18, 14);
+    auto addStat = [&](const QString& caption) {
+        auto* column = new QVBoxLayout();
+        column->setSpacing(1);
+        auto* number = new QLabel("0", statsCard);
+        number->setObjectName("statNumber");
+        auto* label = new QLabel(caption, statsCard);
+        label->setObjectName("settingRowSubtitle");
+        column->addWidget(number);
+        column->addWidget(label);
+        statsRow->addLayout(column, 1);
+        return number;
+    };
+    statTodayLabel_ = addStat(tr("Typos fixed today"));
+    statWeekLabel_ = addStat(tr("Last 7 days"));
+    statTotalLabel_ = addStat(tr("All time"));
+    layout->addWidget(statsCard);
+
     auto* card1 = createSettingCard();
     auto* card1Layout = new QVBoxLayout(card1);
     card1Layout->setContentsMargins(0, 0, 0, 0);
@@ -1429,6 +1481,20 @@ QWidget* SettingsDialog::createGeneralPage() {
     walkthroughBtn->setCursor(Qt::PointingHandCursor);
     connect(walkthroughBtn, &QPushButton::clicked, this, &SettingsDialog::openWizard);
     card3Layout->addWidget(createSettingRow(IconType::Book, tr("Feature Walkthrough & Setup"), tr("View the interactive 3-step guide covering autocorrect, shortcuts, and permissions."), walkthroughBtn, false));
+
+    auto* backup = new QWidget(card3);
+    auto* backupRow = new QHBoxLayout(backup);
+    backupRow->setContentsMargins(0, 0, 0, 0);
+    backupRow->setSpacing(8);
+    auto* exportBtn = new QPushButton(tr("Export..."), backup);
+    auto* importBtn = new QPushButton(tr("Import..."), backup);
+    for (QPushButton* b : {exportBtn, importBtn}) {
+        b->setCursor(Qt::PointingHandCursor);
+        backupRow->addWidget(b);
+    }
+    connect(exportBtn, &QPushButton::clicked, this, &SettingsDialog::onExportSettings);
+    connect(importBtn, &QPushButton::clicked, this, &SettingsDialog::onImportSettings);
+    card3Layout->addWidget(createSettingRow(IconType::Database, tr("Back Up Settings"), tr("Save your words, shortcuts and settings to a file, or load them on another computer."), backup, false));
 
     auto* feedbackBtn = new QPushButton(tr("Send feedback"), card3);
     feedbackBtn->setCursor(Qt::PointingHandCursor);
@@ -1568,6 +1634,12 @@ QWidget* SettingsDialog::createTypingEnginePage() {
         sentenceCorrectionToggle_,
         false
     ));
+
+    learnFromUndoToggle_ = new ToggleSwitch(card2);
+    learnFromUndoToggle_->setChecked(true);
+    connect(learnFromUndoToggle_, &QAbstractButton::toggled, this, &SettingsDialog::saveToConfig);
+    card2Layout->addWidget(createSettingRow(IconType::Undo, tr("Learn From Your Undos"),
+        tr("Undo the same correction twice and Inline saves your spelling as a known word."), learnFromUndoToggle_, false));
 
     runTogetherToggle_ = new ToggleSwitch(card2);
     runTogetherToggle_->setChecked(true);
@@ -1932,6 +2004,9 @@ void SettingsDialog::onAddVocabularyClicked() {
 
 void SettingsDialog::onClearVocabularyClicked() {
     if (vocabularyWords_.isEmpty()) return;
+    if (QMessageBox::question(this, tr("Clear saved words?"),
+                              tr("This removes all %n saved word(s). It cannot be undone.", nullptr, static_cast<int>(vocabularyWords_.size())),
+                              QMessageBox::Cancel | QMessageBox::Yes, QMessageBox::Cancel) != QMessageBox::Yes) return;
     vocabularyWords_.clear();
     rebuildVocabularyChips();
     saveToConfig();
@@ -1942,6 +2017,7 @@ void SettingsDialog::rebuildVocabularyChips() {
 
     while (QLayoutItem* item = vocabFlowLayout_->takeAt(0)) {
         if (QWidget* w = item->widget()) {
+            w->hide();
             w->deleteLater();
         }
         delete item;
@@ -2318,6 +2394,7 @@ void SettingsDialog::rebuildExcludedAppsRows() {
 
     while (QLayoutItem* item = listLayout->takeAt(0)) {
         if (QWidget* w = item->widget()) {
+            w->hide();
             w->deleteLater();
         }
         delete item;
@@ -2552,6 +2629,7 @@ QWidget* SettingsDialog::createPlaygroundPage() {
 
     liveLogEdit_ = new QPlainTextEdit(card2);
     liveLogEdit_->setReadOnly(true);
+    liveLogEdit_->setMaximumBlockCount(500); // an open window must not grow without limit
     liveLogEdit_->setMinimumHeight(190);
     liveLogEdit_->setLineWrapMode(QPlainTextEdit::WidgetWidth);
     liveLogEdit_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
@@ -2624,6 +2702,19 @@ QWidget* SettingsDialog::createPermissionsPage() {
     dictCountBadge_ = new QLabel(tr("82,946 terms"), card2);
     card2Layout->addWidget(createSettingRow(IconType::Database, tr("Active Dictionary"), tr("Total indexed unigrams and contextual bigrams in memory."), dictCountBadge_, false));
 
+    auto* conflict = new QWidget(card2);
+    auto* conflictRow = new QHBoxLayout(conflict);
+    conflictRow->setContentsMargins(0, 0, 0, 0);
+    conflictRow->setSpacing(8);
+    conflictBadge_ = new QLabel(conflict);
+    conflictBtn_ = new QPushButton(tr("Turn Off..."), conflict);
+    conflictBtn_->setCursor(Qt::PointingHandCursor);
+    connect(conflictBtn_, &QPushButton::clicked, this, []() { openSystemAutocorrectSettings(); });
+    conflictRow->addWidget(conflictBadge_);
+    conflictRow->addWidget(conflictBtn_);
+    card2Layout->addWidget(createSettingRow(IconType::TextCase, tr("%1 Autocorrect").arg(ptext::kPlatform),
+        tr("When this is also on, the system can change words that Inline left alone on purpose."), conflict, false));
+
     predictorHealthBadge_ = new QLabel(tr("Ready"), card2);
     card2Layout->addWidget(createSettingRow(IconType::GhostText, tr("Ghost Text AI Helper"), tr("Bundled SmolLM2-135M neural language model health."), predictorHealthBadge_, true));
     layout->addWidget(card2);
@@ -2641,6 +2732,12 @@ void SettingsDialog::onOpenInputMonitoringSettings() {
 }
 
 void SettingsDialog::refreshPermissions() {
+    if (conflictBadge_) {
+        const bool on = systemAutocorrectIsOn();
+        conflictBadge_->setText(on ? tr("Also on") : tr("Off"));
+        applyStatusBadgeStyle(conflictBadge_, on ? BadgeTone::Info : BadgeTone::Success);
+        conflictBtn_->setVisible(on);
+    }
     axGranted_ = checkAccessibilityPermission(false);
     imGranted_ = checkInputMonitoringPermission();
 
@@ -2715,6 +2812,223 @@ void SettingsDialog::updatePredictorInfo(bool modelAvailable, bool helperRunning
     }
 }
 
+void SettingsDialog::updateStats(quint64 today, quint64 week, quint64 total) {
+    const QLocale locale;
+    if (statTodayLabel_) statTodayLabel_->setText(locale.toString(today));
+    if (statWeekLabel_) statWeekLabel_->setText(locale.toString(week));
+    if (statTotalLabel_) statTotalLabel_->setText(locale.toString(total));
+}
+
+void SettingsDialog::followSystemTheme() {
+    if (currentTheme_ == ThemePreviewCard::ThemeMode::System) applyTheme(currentTheme_);
+}
+
+// ============================================================================
+// Text Shortcuts
+// ============================================================================
+QWidget* SettingsDialog::createShortcutsPage() {
+    auto* content = new QWidget();
+    auto* layout = new QVBoxLayout(content);
+    layout->setContentsMargins(28, 26, 28, 28);
+    layout->setSpacing(15);
+
+    auto* headerCol = new QVBoxLayout();
+    headerCol->setSpacing(2);
+    auto* header = new QLabel(tr("Text Shortcuts"), content);
+    header->setObjectName("pageHeader");
+    headerCol->addWidget(header);
+    auto* sub = new QLabel(tr("Type a short code and a space to insert longer text. Backspace undoes it."), content);
+    sub->setObjectName("pageSubtitle");
+    sub->setWordWrap(true);
+    headerCol->addWidget(sub);
+    layout->addLayout(headerCol);
+
+    auto* addCard = createSettingCard();
+    auto* addLayout = new QVBoxLayout(addCard);
+    addLayout->setContentsMargins(16, 15, 16, 15);
+    addLayout->setSpacing(10);
+    auto* addTitle = new QLabel(tr("New Shortcut"), addCard);
+    addTitle->setObjectName("settingRowTitle");
+    addLayout->addWidget(addTitle);
+
+    auto* row = new QHBoxLayout();
+    row->setSpacing(10);
+    shortcutTriggerEdit_ = new QLineEdit(addCard);
+    shortcutTriggerEdit_->setPlaceholderText(tr("Code, e.g. omw"));
+    shortcutTriggerEdit_->setFixedWidth(150);
+    shortcutTextEdit_ = new QLineEdit(addCard);
+    shortcutTextEdit_->setPlaceholderText(tr("Text to insert, e.g. on my way"));
+    auto* addBtn = new QPushButton(tr("Add"), addCard);
+    addBtn->setObjectName("primaryBtn");
+    addBtn->setCursor(Qt::PointingHandCursor);
+    addBtn->setMinimumHeight(34);
+    connect(addBtn, &QPushButton::clicked, this, &SettingsDialog::onAddShortcutClicked);
+    connect(shortcutTextEdit_, &QLineEdit::returnPressed, this, &SettingsDialog::onAddShortcutClicked);
+    connect(shortcutTriggerEdit_, &QLineEdit::returnPressed, shortcutTextEdit_, qOverload<>(&QWidget::setFocus));
+    row->addWidget(shortcutTriggerEdit_);
+    row->addWidget(shortcutTextEdit_, 1);
+    row->addWidget(addBtn);
+    addLayout->addLayout(row);
+
+    shortcutHintLabel_ = new QLabel(addCard);
+    shortcutHintLabel_->setObjectName("settingRowSubtitle");
+    shortcutHintLabel_->setWordWrap(true);
+    addLayout->addWidget(shortcutHintLabel_);
+    layout->addWidget(addCard);
+
+    auto* listCard = createSettingCard();
+    auto* listLayout = new QVBoxLayout(listCard);
+    listLayout->setContentsMargins(16, 8, 16, 8);
+    shortcutListHost_ = new QWidget(listCard);
+    auto* rows = new QVBoxLayout(shortcutListHost_);
+    rows->setContentsMargins(0, 0, 0, 0);
+    rows->setSpacing(0);
+    listLayout->addWidget(shortcutListHost_);
+    layout->addWidget(listCard);
+    layout->addStretch(1);
+
+    rebuildShortcutRows();
+    return wrapInPageScrollArea(content);
+}
+
+bool SettingsDialog::addTextShortcut(const QString& trigger, const QString& text) {
+    const QString from = trigger.trimmed(), to = text.trimmed();
+    if (to.isEmpty() || !isUsableTrigger(from.toLower().toStdWString())) return false;
+    const std::string key = from.toStdString();
+    const auto same = [&](const TextReplacement& r) { return QString::fromStdString(r.from).compare(from, Qt::CaseInsensitive) == 0; };
+    const auto it = std::find_if(replacements_.begin(), replacements_.end(), same);
+    if (it != replacements_.end()) it->to = to.toStdString();
+    else replacements_.push_back({key, to.toStdString()});
+    rebuildShortcutRows();
+    saveToConfig();
+    return true;
+}
+
+void SettingsDialog::removeTextShortcut(const QString& trigger) {
+    const std::string key = trigger.toStdString();
+    replacements_.erase(std::remove_if(replacements_.begin(), replacements_.end(), [&](const TextReplacement& r) { return r.from == key; }), replacements_.end());
+    rebuildShortcutRows();
+    saveToConfig();
+}
+
+void SettingsDialog::onAddShortcutClicked() {
+    if (shortcutTriggerEdit_->text().trimmed().isEmpty()) { shortcutTriggerEdit_->setFocus(); return; }
+    if (shortcutTextEdit_->text().trimmed().isEmpty()) { shortcutTextEdit_->setFocus(); return; }
+    if (!addTextShortcut(shortcutTriggerEdit_->text(), shortcutTextEdit_->text())) {
+        shortcutHintLabel_->setText(tr("That code will not work. Use letters or numbers with no spaces, periods, commas or slashes."));
+        shortcutTriggerEdit_->setFocus();
+        shortcutTriggerEdit_->selectAll();
+        return;
+    }
+    shortcutTriggerEdit_->clear();
+    shortcutTextEdit_->clear();
+    shortcutTriggerEdit_->setFocus();
+}
+
+void SettingsDialog::rebuildShortcutRows() {
+    if (!shortcutListHost_) return;
+    auto* rows = static_cast<QVBoxLayout*>(shortcutListHost_->layout());
+    while (QLayoutItem* item = rows->takeAt(0)) {
+        if (QWidget* w = item->widget()) {
+            w->hide(); // deletion waits for the event loop, and it must not show through the new rows until then
+            w->deleteLater();
+        }
+        delete item;
+    }
+    shortcutHintLabel_->setText(tr("Start a code with a capital to capitalize the text. Click a shortcut below to edit it."));
+    if (replacements_.empty()) {
+        auto* empty = new QLabel(tr("No shortcuts yet. Good first ones: omw, your email address, or your full name."), shortcutListHost_);
+        empty->setObjectName("settingRowSubtitle");
+        empty->setAlignment(Qt::AlignCenter);
+        empty->setWordWrap(true);
+        empty->setContentsMargins(16, 24, 16, 24);
+        rows->addWidget(empty);
+        return;
+    }
+    for (size_t i = 0; i < replacements_.size(); ++i) {
+        const QString from = QString::fromStdString(replacements_[i].from), to = QString::fromStdString(replacements_[i].to);
+        auto* row = new QWidget(shortcutListHost_);
+        auto* line = new QHBoxLayout(row);
+        line->setContentsMargins(0, 8, 0, 8);
+        line->setSpacing(12);
+        auto* code = new QPushButton(from, row);
+        code->setObjectName("subtleLinkBtn");
+        code->setCursor(Qt::PointingHandCursor);
+        code->setMinimumWidth(110);
+        code->setStyleSheet("text-align: left;");
+        code->setToolTip(tr("Edit this shortcut"));
+        connect(code, &QPushButton::clicked, this, [this, from, to]() {
+            shortcutTriggerEdit_->setText(from);
+            shortcutTextEdit_->setText(to);
+            shortcutTextEdit_->setFocus();
+        });
+        auto* label = new QLabel(row);
+        label->setObjectName("settingRowTitle");
+        label->setTextFormat(Qt::PlainText);
+        label->setText(label->fontMetrics().elidedText(to, Qt::ElideRight, 380));
+        label->setToolTip(to);
+        label->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+        auto* remove = new QPushButton(tr("Remove"), row);
+        remove->setObjectName("subtleLinkBtn");
+        remove->setCursor(Qt::PointingHandCursor);
+        connect(remove, &QPushButton::clicked, this, [this, from]() { removeTextShortcut(from); });
+        line->addWidget(code);
+        line->addWidget(label, 1);
+        line->addWidget(remove);
+        rows->addWidget(row);
+        if (i + 1 < replacements_.size()) {
+            auto* divider = new QFrame(shortcutListHost_);
+            divider->setObjectName("settingRowDivider");
+            divider->setFrameShape(QFrame::HLine);
+            rows->addWidget(divider);
+        }
+    }
+}
+
+// ============================================================================
+// Back up and restore
+// ============================================================================
+void SettingsDialog::onExportSettings() {
+    const QString path = QFileDialog::getSaveFileName(this, tr("Export Inline Settings"),
+                                                      QDir::homePath() + "/Inline Settings.json", tr("Inline settings (*.json)"));
+    if (path.isEmpty()) return;
+    AppConfig cfg;
+    {
+        std::lock_guard<std::mutex> lock(configMutex);
+        cfg = sharedConfig;
+    }
+    if (!saveConfigToFile(cfg, path.toStdString())) {
+        QMessageBox::warning(this, tr("Export failed"), tr("Inline could not write to that location. Try another folder."));
+    }
+}
+
+void SettingsDialog::onImportSettings() {
+    const QString path = QFileDialog::getOpenFileName(this, tr("Import Inline Settings"), QDir::homePath(), tr("Inline settings (*.json)"));
+    if (path.isEmpty()) return;
+    std::ifstream in(path.toStdString(), std::ios::binary);
+    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    bool ok = false;
+    AppConfig imported = deserializeConfig(text, ok);
+    if (!ok || text.find("\"masterEnabled\"") == std::string::npos) {
+        QMessageBox::warning(this, tr("Import failed"), tr("That file does not contain Inline settings."));
+        return;
+    }
+    if (QMessageBox::question(this, tr("Replace your settings?"),
+                              tr("Your current words, shortcuts and settings will be replaced by the ones in this file."),
+                              QMessageBox::Cancel | QMessageBox::Yes, QMessageBox::Cancel) != QMessageBox::Yes) return;
+    {
+        std::lock_guard<std::mutex> lock(configMutex);
+        // Excluded apps are named differently on each platform, so they stay as they are on this computer.
+        imported.disabledApps = sharedConfig.disabledApps;
+        imported.ghostDisabledApps = sharedConfig.ghostDisabledApps;
+        imported.onboardingVersion = sharedConfig.onboardingVersion;
+        sharedConfig = imported;
+    }
+    saveConfigToFile(imported);
+    loadFromConfig();
+    emit configChanged();
+}
+
 void SettingsDialog::appendLog(const QString& msg) {
     if (liveLogEdit_) {
         QString timestamp = QDateTime::currentDateTime().toString("hh:mm:ss.zzz");
@@ -2746,6 +3060,9 @@ void SettingsDialog::loadFromConfig() {
     if (launchAtLoginToggle_) launchAtLoginToggle_->setChecked(cfg.launchAtLogin);
     if (singleKeyUndoToggle_) singleKeyUndoToggle_->setChecked(cfg.singleKeyUndoEnabled);
     if (sentenceCorrectionToggle_) sentenceCorrectionToggle_->setChecked(cfg.sentenceCorrectionEnabled);
+    if (learnFromUndoToggle_) learnFromUndoToggle_->setChecked(cfg.learnFromUndo);
+    replacements_ = cfg.replacements;
+    rebuildShortcutRows();
     if (runTogetherToggle_) runTogetherToggle_->setChecked(cfg.splitRunTogetherWords);
     if (ghostEnabledToggle_) ghostEnabledToggle_->setChecked(cfg.ghostTextEnabled);
     if (smartPredictionsToggle_) smartPredictionsToggle_->setChecked(cfg.smartPredictionsEnabled);
@@ -2801,6 +3118,8 @@ void SettingsDialog::saveToConfig() {
     if (singleKeyUndoToggle_) cfg.singleKeyUndoEnabled = singleKeyUndoToggle_->isChecked();
     if (sentenceCorrectionToggle_) cfg.sentenceCorrectionEnabled = sentenceCorrectionToggle_->isChecked();
     if (runTogetherToggle_) cfg.splitRunTogetherWords = runTogetherToggle_->isChecked();
+    if (learnFromUndoToggle_) cfg.learnFromUndo = learnFromUndoToggle_->isChecked();
+    cfg.replacements = replacements_;
     if (ghostEnabledToggle_) cfg.ghostTextEnabled = ghostEnabledToggle_->isChecked();
     if (smartPredictionsToggle_) cfg.smartPredictionsEnabled = smartPredictionsToggle_->isChecked();
     if (acceptKeyCombo_) cfg.acceptKey = acceptKeyFromIndex(acceptKeyCombo_->currentIndex());

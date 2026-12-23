@@ -26,3 +26,25 @@ jobs:
       - name: Real event tap against real windows
         if: success() || failure()
         run: cd build && ./tests/live_typing
+      - name: Packaged app, its menu and its windows
+        if: success() || failure()
+        run: |
+          export INLINE_DATA_DIR=$RUNNER_TEMP/inline-data
+          mkdir -p "$INLINE_DATA_DIR" build/shots
+          echo '{"masterEnabled": true, "launchAtLogin": false, "onboardingVersion": 3, "learnFromUndo": false, "replacements": ["omw", "on my way"]}' > "$INLINE_DATA_DIR/config.json"
+          build/gui/Inline.app/Contents/MacOS/Inline --background > build/shots/app.log 2>&1 &
+          APP=$!
+          sleep 8
+          kill -0 $APP || { cat build/shots/app.log; exit 1; }
+          (cd build && INLINE_E2E_EXTERNAL=1 ./tests/live_typing --gtest_filter='PackagedApp.*'); RESULT=$?
+          osascript -e 'tell application "System Events" to tell process "Inline" to click menu bar item 1 of menu bar 2' &
+          sleep 3; screencapture -x build/shots/menu.png
+          osascript -e 'tell application "System Events" to key code 53'
+          sleep 1
+          ps -o rss=,%cpu= -p $APP | awk '{printf "Memory %d MB, CPU %s%%\n", $1/1024, $2}'
+          kill -0 $APP || { echo "Inline crashed"; exit 1; }
+          kill $APP; sleep 2; cat "$INLINE_DATA_DIR/stats.txt" 2>/dev/null
+          exit $RESULT
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: mac-shots, path: build/shots }

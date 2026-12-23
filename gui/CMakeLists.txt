@@ -11,6 +11,7 @@ add_library(gui_lib STATIC
     main_tray_app.cpp
 )
 target_include_directories(gui_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)
+target_compile_definitions(gui_lib PRIVATE INLINE_VERSION="${INLINE_SHORT_VERSION}")
 target_link_libraries(gui_lib PUBLIC core_lib ${INLINE_PLATFORM_LIB} Qt6::Core Qt6::Gui Qt6::Widgets)
 
 if(APPLE)

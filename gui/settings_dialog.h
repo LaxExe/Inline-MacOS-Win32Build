@@ -145,6 +145,11 @@ public:
     void addVocabularyWords(const QString& rawInput);
     void removeVocabularyWord(const QString& word);
     QStringList vocabularyWords() const { return vocabularyWords_; }
+    bool addTextShortcut(const QString& trigger, const QString& text); // false if the trigger can never be typed
+    void removeTextShortcut(const QString& trigger);
+    void updateStats(quint64 today, quint64 week, quint64 total);
+    void followSystemTheme(); // no effect unless the theme is set to System
+    bool pageMatchesSearch(int page, const QString& query) const;
     void setAppExcluded(const QString& bundleId, bool excludeAutocorrect, bool excludeGhostText);
 
 signals:
@@ -167,6 +172,9 @@ private slots:
     void onAddVocabularyClicked();
     void onClearVocabularyClicked();
     void onBrowseAppToExclude();
+    void onAddShortcutClicked();
+    void onExportSettings();
+    void onImportSettings();
 
 private:
     enum class BadgeTone { Success, Info, Danger, Neutral };
@@ -183,6 +191,7 @@ private:
     void applyStatusBadgeStyle(QLabel* label, BadgeTone tone);
     void refreshDynamicBadgeStyles();
     void rebuildVocabularyChips();
+    void rebuildShortcutRows();
     void refreshInstalledAppsList();
     void rebuildExcludedAppsRows();
     void syncManualExcludedEditorsFromState();
@@ -208,7 +217,12 @@ private:
     ToggleSwitch* masterEnabledToggle_ = nullptr;
     ToggleSwitch* singleKeyUndoToggle_ = nullptr;
 
+    QLabel* statTodayLabel_ = nullptr;
+    QLabel* statWeekLabel_ = nullptr;
+    QLabel* statTotalLabel_ = nullptr;
+
     // Page 1: Typing Engine
+    ToggleSwitch* learnFromUndoToggle_ = nullptr;
     ToggleSwitch* sentenceCorrectionToggle_ = nullptr;
     ToggleSwitch* runTogetherToggle_ = nullptr;
     QComboBox* sensitivityCombo_ = nullptr;
@@ -243,6 +257,13 @@ private:
     InlineFlowLayout* vocabFlowLayout_ = nullptr;
     QLabel* vocabEmptyLabel_ = nullptr;
 
+    // Page 8: Text Shortcuts
+    std::vector<TextReplacement> replacements_;
+    QLineEdit* shortcutTriggerEdit_ = nullptr;
+    QLineEdit* shortcutTextEdit_ = nullptr;
+    QLabel* shortcutHintLabel_ = nullptr;
+    QWidget* shortcutListHost_ = nullptr;
+
     // Page 5: Excluded Applications
     std::vector<AppListEntry> discoveredApps_;
     std::vector<std::string> disabledAppsList_;
@@ -269,6 +290,8 @@ private:
     QLabel* imStatusBadge_ = nullptr;
     QPushButton* imActionBtn_ = nullptr;
     QLabel* engineStatusBadge_ = nullptr;
+    QLabel* conflictBadge_ = nullptr;
+    QPushButton* conflictBtn_ = nullptr;
     QLabel* dictCountBadge_ = nullptr;
     QLabel* predictorHealthBadge_ = nullptr;
     bool axGranted_ = false;
@@ -288,6 +311,7 @@ private:
     QWidget* createGhostTextPage();
     QWidget* createAppearancePage();
     QWidget* createVocabularyPage();
+    QWidget* createShortcutsPage();
     QWidget* createExcludedAppsPage();
     QWidget* createPlaygroundPage();
     QWidget* createPermissionsPage();

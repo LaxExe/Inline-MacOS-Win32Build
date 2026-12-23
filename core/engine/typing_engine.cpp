@@ -34,12 +34,23 @@ bool isWordPart(wchar_t raw) {
     return c == 0x2019 || chars::isAlpha(c) || (c >= 0x0300 && c <= 0x036F);
 }
 
+constexpr size_t kMaxRecent = 8;
+
+bool equalIgnoringCase(const std::wstring& a, const std::wstring& b) {
+    return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](wchar_t x, wchar_t y) { return chars::toLower(x) == chars::toLower(y); });
+}
+
 std::string inQuotes(const std::wstring& w) { return "\"" + wideToUtf8(w) + "\""; }
 
 } // namespace
 
+bool isUsableTrigger(const std::wstring& trigger) {
+    if (trigger.empty() || trigger.size() > kMaxCorrectableWord) return false;
+    return std::none_of(trigger.begin(), trigger.end(), [](wchar_t c) { return isWordBoundary(normalizeSpace(c)) || c < L' '; });
+}
+
 TypingEngine::TypingEngine(EnginePorts ports, EngineOptions options)
-    : ports_(std::move(ports)), options_(options), publishedConfig_(std::make_shared<AppConfig>()) {
+    : ports_(std::move(ports)), options_(options), publishedConfig_(std::make_shared<EngineConfig>()) {
     cfg_ = publishedConfig_;
     currentWord_.chars.reserve(64);
     lastKeyTimeNs_.store(steadyNs(), std::memory_order_relaxed);
@@ -89,7 +100,13 @@ void TypingEngine::stop() {
 }
 
 void TypingEngine::setConfig(const AppConfig& cfg) {
-    auto next = std::make_shared<const AppConfig>(cfg);
+    auto next = std::make_shared<EngineConfig>();
+    static_cast<AppConfig&>(*next) = cfg;
+    for (const TextReplacement& r : cfg.replacements) {
+        std::wstring from = utf8ToWide(r.from);
+        for (wchar_t& c : from) c = chars::toLower(c);
+        if (isUsableTrigger(from) && !r.to.empty()) next->replacementByTrigger[from] = utf8ToWide(r.to);
+    }
     {
         std::lock_guard<std::mutex> lock(configMutex_);
         publishedConfig_ = std::move(next);
@@ -456,6 +473,13 @@ bool TypingEngine::handleBackspace(bool canSwallow) {
             contextWindow_.words.pop_back();
         }
         nUndos_.fetch_add(1, std::memory_order_relaxed);
+        if (!recent_.empty() && recent_.front().original == undo.revertedText) recent_.pop_front();
+        if (!lastWasReplacement_ && !equalIgnoringCase(undo.revertedText, undo.correctedText)) {
+            std::wstring key = undo.revertedText;
+            for (wchar_t& c : key) c = chars::toLower(c);
+            if (undoTally_.size() > 512) undoTally_.clear();
+            if (++undoTally_[key] == 2 && cfg_->learnFromUndo && rejectedTwice_) rejectedTwice_(undo.revertedText);
+        }
         if (options_.strictCaret) {
             // The sentence state already advanced past this word. Rewind it so punctuation that follows is right.
             if (historyStartsSentence_) sentenceTracker_.resetToSentenceStart();
@@ -491,6 +515,18 @@ bool TypingEngine::handleBackspace(bool canSwallow) {
         log("[BACKSPACE] Current word buffer: " + inQuotes(currentWord_.chars));
     }
     return false;
+}
+
+bool TypingEngine::expandReplacement(const std::wstring& word, bool sentenceStart, std::wstring& out) const {
+    if (cfg_->replacementByTrigger.empty()) return false;
+    std::wstring key = word;
+    for (wchar_t& c : key) c = chars::toLower(c);
+    const auto it = cfg_->replacementByTrigger.find(key);
+    if (it == cfg_->replacementByTrigger.end()) return false;
+    out = it->second;
+    // "Omw" and a trigger at the start of a sentence both ask for a capital.
+    if (chars::isUpper(word.front()) || (sentenceStart && cfg_->sentenceCorrectionEnabled)) out.front() = chars::toUpper(out.front());
+    return true;
 }
 
 bool TypingEngine::handleWordBoundary(wchar_t delimiter, bool canSwallow) {
@@ -540,9 +576,13 @@ bool TypingEngine::handleWordBoundary(wchar_t delimiter, bool canSwallow) {
     if (!sentenceStart && !inTechSpan && !contextWindow_.words.empty()) prevWord = contextWindow_.words.back();
 
     CorrectionResult correction;
+    bool isReplacement = false;
     if (allowed && !fromGhost && !inTechSpan) {
-        std::shared_lock<std::shared_mutex> dictLock(dictMutex_);
-        correction = correctWord(word, dict_, *cfg_, sentenceStart, prevWord, delimiter);
+        isReplacement = correction.didCorrect = expandReplacement(word, sentenceStart, correction.corrected);
+        if (!isReplacement) {
+            std::shared_lock<std::shared_mutex> dictLock(dictMutex_);
+            correction = correctWord(word, dict_, *cfg_, sentenceStart, prevWord, delimiter);
+        }
     }
 
     bool swallowed = false;
@@ -564,6 +604,12 @@ bool TypingEngine::handleWordBoundary(wchar_t delimiter, bool canSwallow) {
             if (applied) {
                 swallowed = canSwallow;
                 nCorrections_.fetch_add(1, std::memory_order_relaxed);
+                lastWasReplacement_ = isReplacement;
+                // Capitalising a word is not something anyone needs to look up later.
+                if (!isReplacement && !equalIgnoringCase(word, correction.corrected)) {
+                    recent_.push_front({word, correction.corrected});
+                    if (recent_.size() > kMaxRecent) recent_.pop_back();
+                }
                 popHistory(word.size());
                 appendHistory(correction.corrected + std::wstring(1, delimiter));
                 wordForContext = correction.corrected;
@@ -615,6 +661,21 @@ bool TypingEngine::handleWordBoundary(wchar_t delimiter, bool canSwallow) {
 TypingEngine::LastCorrection TypingEngine::lastCorrection() {
     std::lock_guard<std::mutex> lock(stateMutex_);
     return {undoSM_.getLastOriginal(), undoSM_.getLastCorrected(), undoSM_.isEligibleForUndo()};
+}
+
+std::vector<TypingEngine::RecentCorrection> TypingEngine::recentCorrections() {
+    std::lock_guard<std::mutex> lock(stateMutex_);
+    return {recent_.begin(), recent_.end()};
+}
+
+void TypingEngine::forgetRecentCorrections() {
+    std::lock_guard<std::mutex> lock(stateMutex_);
+    recent_.clear();
+}
+
+void TypingEngine::setRejectedTwiceHandler(std::function<void(const std::wstring&)> fn) {
+    std::lock_guard<std::mutex> lock(stateMutex_);
+    rejectedTwice_ = std::move(fn);
 }
 
 void TypingEngine::undoLastCorrection() {

@@ -15,8 +15,13 @@ int main(int argc, char** argv) {
         const QString tag = theme == 1 ? "light" : "dark";
         SettingsDialog settings;
         settings.setThemeMode(theme == 1 ? ThemePreviewCard::ThemeMode::Light : ThemePreviewCard::ThemeMode::Dark);
+        settings.updateStats(23, 148, 2914);
+        if (theme == 1) {
+            settings.addTextShortcut("omw", "on my way");
+            settings.addTextShortcut("addr", "12 King Street West, Toronto, ON M5H 1A1");
+        }
         settings.show();
-        for (int page = 0; page < 8; ++page) {
+        for (int page = 0; page < 9; ++page) {
             settings.setPage(page);
             app.processEvents();
             settings.grab().save(QString("%1/settings-%2-%3.png").arg(out, tag).arg(page));

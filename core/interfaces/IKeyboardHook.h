@@ -9,6 +9,7 @@ struct RawKeyEvent {
     uint32_t type = 0;
     uint64_t timestampNs = 0;
     bool isAutorepeat = false;
+    uint16_t payload = 0; // key code 0 only: first character attached to the event (0xFFFF = several)
 };
 
 class IKeyboardHook {

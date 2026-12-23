@@ -4,7 +4,9 @@
 #import <Cocoa/Cocoa.h>
 #import <ApplicationServices/ApplicationServices.h>
 #include <Carbon/Carbon.h>
+#include <sys/time.h>
 #include <unistd.h>
+#include <utmpx.h>
 #include <atomic>
 #include <chrono>
 #include <mutex>
@@ -227,6 +229,7 @@ void registerAppReopenCallback(std::function<void()> callback) {
 static std::mutex gFrontAppMutex;
 static std::string gFrontBundleId;
 static std::string gFrontAppName;
+static std::string gOtherAppId, gOtherAppName; // as the app spells them
 static id gGlobalMouseMonitor = nil;
 static id gLocalMouseMonitor = nil;
 static PassiveMonitorCallbacks gMonitorCallbacks;
@@ -245,6 +248,10 @@ static void updateFrontmostAppInfo(NSRunningApplication *app) {
     std::lock_guard<std::mutex> lock(gFrontAppMutex);
     gFrontBundleId = std::move(bundleId);
     gFrontAppName = std::move(appName);
+    if ([app processIdentifier] != getpid() && app.bundleIdentifier && app.localizedName) {
+        gOtherAppId = [app.bundleIdentifier UTF8String];
+        gOtherAppName = [app.localizedName UTF8String];
+    }
 
     // Warm up accessibility immediately if this is a Chromium/Electron/browser application
     if ([app processIdentifier] > 0) {
@@ -750,4 +757,35 @@ std::vector<InstalledAppInfo> enumerateInstalledApps() {
         });
     }
     return results;
+}
+
+void lastOtherApp(std::string& id, std::string& name) {
+    std::lock_guard<std::mutex> lock(gFrontAppMutex);
+    id = gOtherAppId;
+    name = gOtherAppName;
+}
+
+bool startedAtLogin() {
+    time_t login = 0;
+    setutxent();
+    while (const utmpx* e = getutxent()) {
+        if (e->ut_type == USER_PROCESS && strncmp(e->ut_line, "console", sizeof(e->ut_line)) == 0) {
+            login = std::max<time_t>(login, e->ut_tv.tv_sec);
+        }
+    }
+    endutxent();
+    return login != 0 && time(nullptr) - login < 120;
+}
+
+bool systemAutocorrectIsOn() {
+    CFPreferencesAppSynchronize(kCFPreferencesAnyApplication);
+    CFPropertyListRef v = CFPreferencesCopyAppValue(CFSTR("NSAutomaticSpellingCorrectionEnabled"), kCFPreferencesAnyApplication);
+    if (!v) return true; // macOS turns it on unless told otherwise
+    const bool on = CFGetTypeID(v) != CFBooleanGetTypeID() || CFBooleanGetValue(static_cast<CFBooleanRef>(v));
+    CFRelease(v);
+    return on;
+}
+
+void openSystemAutocorrectSettings() {
+    [[NSWorkspace sharedWorkspace] openURL:[NSURL URLWithString:@"x-apple.systempreferences:com.apple.Keyboard-Settings.extension"]];
 }

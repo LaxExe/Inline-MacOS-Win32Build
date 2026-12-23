@@ -38,3 +38,7 @@ bool waitForModifiersReleased(int timeoutMs);
 
 struct PowerState { bool onBattery = false; bool saver = false; };
 PowerState currentPowerState();
+
+inline bool startedAtLogin() { return false; } // Windows passes --background instead
+bool systemAutocorrectIsOn();     // "Autocorrect misspelled words" for hardware keyboards; off unless enabled
+void openSystemAutocorrectSettings();

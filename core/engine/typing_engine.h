@@ -17,12 +17,21 @@
 #include <shared_mutex>
 #include <string>
 #include <thread>
+#include <unordered_map>
 
 struct EngineOptions {
     // Refuse to edit a word unless the engine knows it saw the whole word. Requires EnginePorts::caretContext.
     // Without it, typing the end of an existing word can be "corrected" into garbage ("world" -> "worod").
     bool strictCaret = false;
 };
+
+// AppConfig plus lookups prepared once per change, so nothing is built while a key is waiting.
+struct EngineConfig : AppConfig {
+    std::unordered_map<std::wstring, std::wstring> replacementByTrigger; // lower case trigger
+};
+
+// Can this text ever arrive as one word? Triggers may not contain spaces or punctuation that ends a word.
+bool isUsableTrigger(const std::wstring& trigger);
 
 // Why the caret is no longer where our own buffer says it is.
 enum class CaretJump { Purge, Click, Nav, Chord, Tab, Focus, Untracked };
@@ -58,6 +67,13 @@ public:
     LastCorrection lastCorrection();
     void undoLastCorrection();
     void learnWord(const std::wstring& word);
+
+    // The last few edits, newest first, so the user can say "never do that again". Held in memory only.
+    struct RecentCorrection { std::wstring original, corrected; };
+    std::vector<RecentCorrection> recentCorrections();
+    void forgetRecentCorrections();
+    // Called on the input thread once the user has undone the same correction twice.
+    void setRejectedTwiceHandler(std::function<void(const std::wstring& original)> fn);
 
     size_t wordCount() const;
     uint32_t charsSinceJump() const { return charsSinceJump_.load(std::memory_order_acquire); }
@@ -99,6 +115,7 @@ private:
     void bumpToken(InjectionOp::Source source);
     void applyPendingJump();
     void jumpFromInputThread(CaretJump cause);
+    bool expandReplacement(const std::wstring& word, bool sentenceStart, std::wstring& out) const;
     bool resolveFirstWord(const std::wstring& typed, std::wstring& outFragmentBefore);
     void adoptTextBefore(const std::wstring& before, bool startsAtFieldStart);
     std::wstring replayContext(const std::wstring& text);
@@ -128,9 +145,9 @@ private:
     std::unique_ptr<NgramPredictor> ngram_;
 
     std::mutex configMutex_;
-    std::shared_ptr<const AppConfig> publishedConfig_;
+    std::shared_ptr<const EngineConfig> publishedConfig_;
     std::atomic<uint64_t> configVersion_{1};
-    std::shared_ptr<const AppConfig> cfg_;
+    std::shared_ptr<const EngineConfig> cfg_;
     uint64_t cfgVersionSeen_ = 0;
 
     std::mutex stateMutex_;
@@ -141,6 +158,10 @@ private:
     std::wstring history_;
     bool historyStartsClean_ = true;     // history_[0] is the start of a word, not the middle of one
     bool historyStartsSentence_ = true;
+    std::deque<RecentCorrection> recent_;
+    std::unordered_map<std::wstring, int> undoTally_; // survives idle purges, unlike the per-session list in undoSM_
+    bool lastWasReplacement_ = false;
+    std::function<void(const std::wstring&)> rejectedTwice_;
     int token_ = 0;
     bool currentWordFromGhost_ = false;
 

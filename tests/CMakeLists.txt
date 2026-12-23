@@ -48,6 +48,7 @@ if(APPLE)
     inline_test(SecureFieldClassifier test_secure_field_classifier SOURCES unit/test_secure_field_classifier.cpp LIBS mac_platform_lib)
     inline_test(HookIntegration       hook_synth_test              SOURCES integration/mac/hook_synth_test.mm     LIBS mac_platform_lib)
     inline_test(InjectorIntegration   injector_synth_test          SOURCES integration/mac/injector_synth_test.mm LIBS mac_platform_lib)
+    inline_test(MacKeyTranslation     test_mac_keys                SOURCES unit/test_mac_keys.mm                 LIBS mac_platform_lib)
     # Drives the real event tap against real windows, so it takes over the keyboard. Runs only where CI is set, and
     # needs Accessibility permission for the process that starts it.
     add_executable(live_typing integration/mac/live_typing.mm)

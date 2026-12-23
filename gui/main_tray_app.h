@@ -1,8 +1,10 @@
 #pragma once
 
+#include "core/stats/usage_stats.h"
 #include "gui/settings_dialog.h"
 #include "platform/platform_runtime.h"
 #include <QAction>
+#include <QDateTime>
 #include <QMenu>
 #include <QObject>
 #include <QSystemTrayIcon>
@@ -41,6 +43,12 @@ private:
     void toggleSetting(bool AppConfig::*field);
     void pushConfig();
     void finishAddingWord(const std::string& rawSelected);
+    QStringList addKnownWords(const QStringList& words); // returns the ones that were new
+    void refreshMenu();
+    void pauseFor(qint64 seconds); // 0 = resume
+    bool isTimedPause() const { return pausedUntil_.isValid() && QDateTime::currentDateTime() < pausedUntil_; }
+    void toggleCurrentApp();
+    void countCorrections(bool saveNow);
     void notify(const QString& title, const QString& text);
     void appendLog(const QString& msg);
 
@@ -50,10 +58,21 @@ private:
     QSystemTrayIcon* trayIcon_ = nullptr;
     QMenu* trayMenu_ = nullptr;
     QAction* statusAction_ = nullptr;
-    QAction* pauseAction_ = nullptr;
+    QAction* conflictAction_ = nullptr;
+    QAction* resumeAction_ = nullptr;
+    QMenu* pauseMenu_ = nullptr;
+    QAction* currentAppAction_ = nullptr;
     QAction* sentenceToggleAction_ = nullptr;
     QAction* ghostToggleAction_ = nullptr;
+    QMenu* recentMenu_ = nullptr;
     QAction* addWordAction_ = nullptr;
+    std::string menuAppId_;
+
+    QDateTime pausedUntil_;
+    UsageStats stats_;
+    uint64_t countedCorrections_ = 0;
+    int secondsSinceStatsSave_ = 0;
+    bool statsDirty_ = false;
 
     QTimer* housekeepingTimer_ = nullptr;
     std::string pushedConfig_;

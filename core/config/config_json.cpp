@@ -42,6 +42,13 @@ std::string serializeConfig(const AppConfig& cfg) {
         if (i + 1 < cfg.ignoreWords.size()) ss << ", ";
     }
     ss << "],\n";
+    ss << "  \"replacements\": ["; // flat list: trigger, text, trigger, text
+    for (size_t i = 0; i < cfg.replacements.size(); ++i) {
+        if (i) ss << ", ";
+        ss << "\"" << escapeJsonString(cfg.replacements[i].from) << "\", \"" << escapeJsonString(cfg.replacements[i].to) << "\"";
+    }
+    ss << "],\n";
+    ss << "  \"learnFromUndo\": " << (cfg.learnFromUndo ? "true" : "false") << ",\n";
     ss << "  \"sentenceCorrectionEnabled\": " << (cfg.sentenceCorrectionEnabled ? "true" : "false") << ",\n";
     ss << "  \"sentenceCorrectionIntensity\": " << cfg.sentenceCorrectionIntensity << ",\n";
     ss << "  \"ghostTextEnabled\": " << (cfg.ghostTextEnabled ? "true" : "false") << ",\n";
@@ -164,6 +171,10 @@ AppConfig deserializeConfig(const std::string& jsonStr, bool& outOk) {
     parseFloat("correctionAggressiveness", cfg.correctionAggressiveness);
     parseInt("maxDictionaryEditDistance", cfg.maxDictionaryEditDistance);
     parseStringArray("ignoreWords", cfg.ignoreWords);
+    std::vector<std::string> pairs;
+    parseStringArray("replacements", pairs);
+    for (size_t i = 0; i + 1 < pairs.size(); i += 2) cfg.replacements.push_back({pairs[i], pairs[i + 1]});
+    parseBool("learnFromUndo", cfg.learnFromUndo);
 
     parseBool("sentenceCorrectionEnabled", cfg.sentenceCorrectionEnabled);
     parseFloat("sentenceCorrectionIntensity", cfg.sentenceCorrectionIntensity);

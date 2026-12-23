@@ -47,3 +47,8 @@ struct InstalledAppInfo {
 void setNativeWindowAppearance(void* nsViewPtr, bool dark);
 std::vector<InstalledAppInfo> enumerateInstalledApps();
 bool resolveAppBundleInfo(const std::string& appPath, InstalledAppInfo& outInfo);
+
+void lastOtherApp(std::string& id, std::string& name); // most recent frontmost app that is not Inline
+bool startedAtLogin();            // launched by macOS while the user was logging in, not by the user
+bool systemAutocorrectIsOn();     // macOS would "correct" words that Inline deliberately left alone
+void openSystemAutocorrectSettings();

@@ -1,5 +1,6 @@
 #include "gui/main_tray_app.h"
 #include "core/config/config_json.h"
+#include "core/platform/app_paths.h"
 #include "core/reliability/privacy_logger.h"
 #include "core/text/utf.h"
 #include "gui/permission_dialog.h"
@@ -19,8 +20,11 @@
 #include <QStyleHints>
 #include <QTextEdit>
 #include <QTimer>
+#include <algorithm>
 #include <cctype>
+#include <fstream>
 #include <condition_variable>
+#include <filesystem>
 #include <iostream>
 #include <mutex>
 #include <thread>
@@ -74,6 +78,9 @@ std::string resourcePath(const std::string& relative) {
     }
     return relative;
 }
+
+int64_t today() { return QDate(1970, 1, 1).daysTo(QDate::currentDate()); }
+std::string statsPath() { return appDataDirectory() + "/stats.txt"; }
 
 std::string trimWord(const std::string& s) {
     static const std::string kEdges = " \t\r\n\"'`()[]{}<>.,;:!?";
@@ -145,6 +152,18 @@ MainTrayApp::MainTrayApp(QObject* parent) : QObject(parent), runtime_(PlatformRu
         QMetaObject::invokeMethod(this, [this, text]() { appendLog(text); }, Qt::QueuedConnection);
     });
 
+    runtime_->engine().setRejectedTwiceHandler([this](const std::wstring& original) {
+        const QString word = QString::fromStdWString(original);
+        QMetaObject::invokeMethod(this, [this, word]() {
+            if (addKnownWords({word}).isEmpty()) return;
+            notify(tr("Got it"), tr("Inline will leave \"%1\" alone from now on. You can remove it in Vocabulary.").arg(word));
+        }, Qt::QueuedConnection);
+    });
+    {
+        std::ifstream in(statsPath(), std::ios::binary);
+        stats_ = UsageStats::parse(std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>()));
+    }
+
     setupTray();
 
     housekeepingTimer_ = new QTimer(this);
@@ -155,6 +174,8 @@ MainTrayApp::MainTrayApp(QObject* parent) : QObject(parent), runtime_(PlatformRu
 
 MainTrayApp::~MainTrayApp() {
     runtime_->engine().setLogSink(nullptr);
+    runtime_->engine().setRejectedTwiceHandler(nullptr);
+    countCorrections(true);
     runtime_->stop();
 }
 
@@ -199,6 +220,7 @@ void MainTrayApp::pushConfig() {
         cfg = sharedConfig;
     }
     pushedConfig_ = serializeConfig(cfg);
+    if (isTimedPause()) cfg.masterEnabled = false; // the saved setting stays on, so a restart also resumes
     runtime_->engine().setConfig(cfg);
 }
 
@@ -232,6 +254,7 @@ void MainTrayApp::onHousekeeping() {
     if (isDark != lastKnownDarkMode_) {
         lastKnownDarkMode_ = isDark;
         updateTrayIcon();
+        if (settingsDialog_) settingsDialog_->followSystemTheme();
     }
 
     // The onboarding dialog edits the shared config directly; make sure the engine always has the latest.
@@ -241,12 +264,15 @@ void MainTrayApp::onHousekeeping() {
         current = serializeConfig(sharedConfig);
     }
     if (current != pushedConfig_) pushConfig();
+    if (pausedUntil_.isValid() && !isTimedPause()) pauseFor(0);
+    countCorrections(false);
 
     const bool visible = settingsDialog_ && settingsDialog_->isVisible();
     runtime_->engine().setLogEnabled(visible); // typed text is only ever formatted while someone is looking at it
     if (visible) {
         const auto p = runtime_->predictorInfo();
         settingsDialog_->updatePredictorInfo(p.modelAvailable, p.helperRunning, p.circuitTripped, p.lowPower, p.latencyMs);
+        settingsDialog_->updateStats(stats_.onDay(today()), stats_.lastSevenDays(today()), stats_.total());
     }
     runtime_->engine().purgeIfIdle(kIdlePurgeNs);
 }
@@ -262,30 +288,55 @@ void MainTrayApp::onTrayActivated(QSystemTrayIcon::ActivationReason reason) {
 
 void MainTrayApp::setupTray() {
     trayIcon_ = new QSystemTrayIcon(this);
-    trayIcon_->setToolTip("Inline");
     trayMenu_ = new QMenu();
 
-    statusAction_ = trayMenu_->addAction(tr("Inline: Active"));
+    statusAction_ = trayMenu_->addAction(QString());
     statusAction_->setEnabled(false);
+    conflictAction_ = trayMenu_->addAction(tr("%1 Autocorrect Is Also On...").arg(ptext::kPlatform), this, []() { openSystemAutocorrectSettings(); });
     trayMenu_->addSeparator();
-    pauseAction_ = trayMenu_->addAction(tr("Pause Autocorrection"), this, &MainTrayApp::toggleMasterEnabled);
-    sentenceToggleAction_ = trayMenu_->addAction(tr("Sentence Capitalization: Active"), this, &MainTrayApp::toggleSentenceCorrection);
-    ghostToggleAction_ = trayMenu_->addAction(tr("Ghost Text Predictions (Beta): Inactive"), this, &MainTrayApp::toggleGhostText);
+
+    resumeAction_ = trayMenu_->addAction(tr("Resume Autocorrect"), this, [this]() {
+        const bool timed = isTimedPause();
+        pauseFor(0);
+        if (!timed) toggleMasterEnabled();
+    });
+    pauseMenu_ = trayMenu_->addMenu(tr("Pause Autocorrect"));
+    pauseMenu_->addAction(tr("For 1 Hour"), this, [this]() { pauseFor(60 * 60); });
+    pauseMenu_->addAction(tr("Until Tomorrow"), this, [this]() {
+        const QDateTime now = QDateTime::currentDateTime();
+        pauseFor(now.secsTo(QDateTime(now.date().addDays(1), QTime(5, 0))));
+    });
+    pauseMenu_->addAction(tr("Until I Resume"), this, &MainTrayApp::toggleMasterEnabled);
+    currentAppAction_ = trayMenu_->addAction(QString(), this, &MainTrayApp::toggleCurrentApp);
+    trayMenu_->addSeparator();
+
+    recentMenu_ = trayMenu_->addMenu(tr("Recent Corrections"));
     addWordAction_ = trayMenu_->addAction(tr("Add Highlighted Word to Known Words"), this, &MainTrayApp::addSelectedWordToKnownWords);
-    trayMenu_->addAction(tr("Purge Keystroke Buffer"), this, &MainTrayApp::clearAllBuffers);
     trayMenu_->addSeparator();
-    trayMenu_->addAction(tr("Feature Walkthrough..."), this, &MainTrayApp::openWalkthrough);
-#ifdef _WIN32
-    trayMenu_->addAction(tr("System Status..."), this, &MainTrayApp::openPermissions);
-#else
-    trayMenu_->addAction(tr("System Permissions..."), this, &MainTrayApp::openPermissions);
-#endif
+
+    sentenceToggleAction_ = trayMenu_->addAction(tr("Capitalize Sentences"), this, &MainTrayApp::toggleSentenceCorrection);
+    sentenceToggleAction_->setCheckable(true);
+    ghostToggleAction_ = trayMenu_->addAction(tr("Ghost Text (Beta)"), this, &MainTrayApp::toggleGhostText);
+    ghostToggleAction_->setCheckable(true);
+    trayMenu_->addSeparator();
+
     trayMenu_->addAction(tr("Inline Settings..."), this, &MainTrayApp::openPreferences);
+    QMenu* more = trayMenu_->addMenu(tr("Help"));
+    more->addAction(tr("Feature Walkthrough..."), this, &MainTrayApp::openWalkthrough);
+#ifdef _WIN32
+    more->addAction(tr("System Status..."), this, &MainTrayApp::openPermissions);
+#else
+    more->addAction(tr("System Permissions..."), this, &MainTrayApp::openPermissions);
+#endif
+    more->addAction(tr("Forget Typing Buffer"), this, [this]() {
+        clearAllBuffers();
+        runtime_->engine().forgetRecentCorrections();
+    });
     trayMenu_->addAction(tr("Quit Inline"), this, &MainTrayApp::quitApp);
 
     trayIcon_->setContextMenu(trayMenu_);
     connect(trayIcon_, &QSystemTrayIcon::activated, this, &MainTrayApp::onTrayActivated);
-    connect(trayMenu_, &QMenu::aboutToShow, this, &MainTrayApp::clearAllBuffers);
+    connect(trayMenu_, &QMenu::aboutToShow, this, &MainTrayApp::refreshMenu);
     if (QGuiApplication::styleHints()) {
         connect(QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged, this, [this](Qt::ColorScheme) { updateTrayIcon(); });
     }
@@ -296,6 +347,81 @@ void MainTrayApp::setupTray() {
 #endif
 }
 
+// Everything that depends on the moment the menu is opened.
+void MainTrayApp::refreshMenu() {
+    clearAllBuffers();
+    countCorrections(false);
+    updateTrayIcon();
+    conflictAction_->setVisible(systemAutocorrectIsOn());
+
+    const auto app = runtime_->currentApp();
+    menuAppId_ = app.id;
+    currentAppAction_->setVisible(!app.id.empty());
+    if (!app.id.empty()) {
+        std::lock_guard<std::mutex> lock(configMutex);
+        const auto& list = sharedConfig.disabledApps;
+        const bool off = std::any_of(list.begin(), list.end(), [&](const std::string& s) { return lowered(s) == lowered(app.id); });
+        const QString name = QString::fromStdString(app.name).replace("&", "&&");
+        currentAppAction_->setText(off ? tr("Turn On in %1").arg(name) : tr("Turn Off in %1").arg(name));
+    }
+
+    recentMenu_->clear();
+    const auto recent = runtime_->engine().recentCorrections();
+    recentMenu_->setEnabled(!recent.empty());
+    if (!recent.empty()) {
+        recentMenu_->addAction(tr("Click one to stop correcting it"))->setEnabled(false);
+        recentMenu_->addSeparator();
+    }
+    for (const auto& r : recent) {
+        const QString original = QString::fromStdWString(r.original);
+        const QString label = QString("%1  \u2192  %2").arg(original, QString::fromStdWString(r.corrected)).replace("&", "&&");
+        recentMenu_->addAction(label, this, [this, original]() {
+            const bool added = !addKnownWords({original}).isEmpty();
+            notify(tr("Known Words"), added ? tr("Inline will leave \"%1\" alone from now on.").arg(original)
+                                            : tr("\"%1\" is already a known word.").arg(original));
+        });
+    }
+}
+
+void MainTrayApp::pauseFor(qint64 seconds) {
+    pausedUntil_ = seconds > 0 ? QDateTime::currentDateTime().addSecs(seconds) : QDateTime();
+    pushConfig();
+    updateTrayIcon();
+}
+
+void MainTrayApp::toggleCurrentApp() {
+    if (menuAppId_.empty()) return;
+    AppConfig copy;
+    {
+        std::lock_guard<std::mutex> lock(configMutex);
+        auto& list = sharedConfig.disabledApps;
+        const auto same = [&](const std::string& s) { return lowered(s) == lowered(menuAppId_); };
+        if (std::any_of(list.begin(), list.end(), same)) list.erase(std::remove_if(list.begin(), list.end(), same), list.end());
+        else list.push_back(menuAppId_);
+        copy = sharedConfig;
+    }
+    saveConfigToFile(copy);
+    pushConfig();
+    if (settingsDialog_ && settingsDialog_->isVisible()) settingsDialog_->loadFromConfig();
+}
+
+void MainTrayApp::countCorrections(bool saveNow) {
+    const auto s = runtime_->engine().stats();
+    // An undone correction was not a help, so it does not count.
+    const uint64_t net = s.corrections > s.undos ? s.corrections - s.undos : 0;
+    if (net > countedCorrections_) {
+        stats_.add(today(), net - countedCorrections_);
+        countedCorrections_ = net;
+        statsDirty_ = true;
+    }
+    if (!statsDirty_ || (!saveNow && ++secondsSinceStatsSave_ < 60)) return;
+    std::error_code ec;
+    std::filesystem::create_directories(appDataDirectory(), ec);
+    std::ofstream(statsPath(), std::ios::binary | std::ios::trunc) << stats_.serialize();
+    statsDirty_ = false;
+    secondsSinceStatsSave_ = 0;
+}
+
 void MainTrayApp::updateTrayIcon() {
     bool enabled, sentence, ghost;
     {
@@ -304,19 +430,26 @@ void MainTrayApp::updateTrayIcon() {
         sentence = sharedConfig.sentenceCorrectionEnabled;
         ghost = sharedConfig.ghostTextEnabled;
     }
-    if (!enabled || !ghost) runtime_->engine().dismissGhost();
+    const bool timed = isTimedPause();
+    const bool running = enabled && !timed;
+    if (!running || !ghost) runtime_->engine().dismissGhost();
 
-    const bool active = iconStateFor(enabled) == TrayIconState::Active;
+    const bool active = iconStateFor(running) == TrayIconState::Active;
     trayIcon_->setIcon(createStatusIcon(active, isSystemInDarkMode()));
     trayIcon_->setVisible(true);
 #ifdef __APPLE__
     updateNativeStatusBarIcon(active);
 #endif
-    trayIcon_->setToolTip(enabled ? tr("Inline: Active") : tr("Inline: Paused"));
-    statusAction_->setText(enabled ? tr("Inline: Active") : tr("Inline: Paused"));
-    pauseAction_->setText(enabled ? tr("Pause Autocorrection") : tr("Resume Autocorrection"));
-    sentenceToggleAction_->setText(sentence ? tr("Sentence Capitalization: Active") : tr("Sentence Capitalization: Inactive"));
-    ghostToggleAction_->setText(ghost ? tr("Ghost Text Predictions (Beta): Active") : tr("Ghost Text Predictions (Beta): Inactive"));
+    const uint64_t fixed = stats_.onDay(today());
+    const QString state = timed ? tr("Paused until %1").arg(QLocale().toString(pausedUntil_.time(), QLocale::ShortFormat))
+                        : !enabled ? tr("Paused")
+                        : fixed == 0 ? tr("Active") : fixed == 1 ? tr("1 typo fixed today") : tr("%1 typos fixed today").arg(fixed);
+    trayIcon_->setToolTip("Inline: " + state);
+    statusAction_->setText("Inline: " + state);
+    resumeAction_->setVisible(!running);
+    pauseMenu_->menuAction()->setVisible(running);
+    sentenceToggleAction_->setChecked(sentence);
+    ghostToggleAction_->setChecked(ghost);
 }
 
 void MainTrayApp::toggleSetting(bool AppConfig::*field) {
@@ -332,7 +465,10 @@ void MainTrayApp::toggleSetting(bool AppConfig::*field) {
     if (settingsDialog_ && settingsDialog_->isVisible()) settingsDialog_->loadFromConfig();
 }
 
-void MainTrayApp::toggleMasterEnabled() { toggleSetting(&AppConfig::masterEnabled); }
+void MainTrayApp::toggleMasterEnabled() {
+    if (isTimedPause()) pauseFor(0); // the shortcut always flips what the user currently sees
+    else toggleSetting(&AppConfig::masterEnabled);
+}
 void MainTrayApp::toggleSentenceCorrection() { toggleSetting(&AppConfig::sentenceCorrectionEnabled); }
 
 void MainTrayApp::toggleGhostText() {
@@ -384,26 +520,7 @@ void MainTrayApp::finishAddingWord(const std::string& rawSelected) {
         return;
     }
 
-    std::vector<std::string> added;
-    AppConfig copy;
-    {
-        std::lock_guard<std::mutex> lock(configMutex);
-        const QStringList tokens = QString::fromStdString(word).split(QRegularExpression("[\\s,]+"), Qt::SkipEmptyParts);
-        for (const QString& token : tokens) {
-            const std::string w = token.trimmed().toStdString();
-            bool known = false;
-            for (const auto& existing : sharedConfig.ignoreWords) known = known || lowered(existing) == lowered(w);
-            if (w.empty() || known) continue;
-            sharedConfig.ignoreWords.push_back(w);
-            added.push_back(w);
-        }
-        copy = sharedConfig;
-    }
-    if (!added.empty()) {
-        saveConfigToFile(copy);
-        pushConfig(); // before reverting, so the word is already protected when it reappears
-        for (const auto& w : added) runtime_->engine().learnWord(utf8ToWide(w));
-    }
+    const QStringList added = addKnownWords(QString::fromStdString(word).split(QRegularExpression("[\\s,]+"), Qt::SkipEmptyParts));
 
     if (revertSelection || revertLast) {
         std::thread([this, revertSelection, word]() {
@@ -412,17 +529,34 @@ void MainTrayApp::finishAddingWord(const std::string& rawSelected) {
         }).detach();
     }
 
-    if (settingsDialog_ && settingsDialog_->isVisible()) settingsDialog_->loadFromConfig();
-    if (added.empty()) {
-        const QString q = QString::fromStdString(word);
-        appendLog(QString("[KNOWN_WORDS] \"%1\" is already in the known words list.").arg(q));
-        notify(tr("Known Words"), tr("\"%1\" is already in your known words dictionary.").arg(q));
-        return;
+    if (added.isEmpty()) {
+        notify(tr("Known Words"), tr("\"%1\" is already in your known words.").arg(QString::fromStdString(word)));
+    } else {
+        notify(tr("Added to Known Words"), tr("Inline will leave \"%1\" alone from now on.").arg(added.join("\", \"")));
     }
-    QStringList names;
-    for (const auto& w : added) names << QString("\"%1\"").arg(QString::fromStdString(w));
-    appendLog(QString("[KNOWN_WORDS] Added %1 to known words list. Autocorrection stopped.").arg(names.join(", ")));
-    notify(tr("Added to Known Words"), tr("%1 added to known words. Inline will no longer autocorrect this.").arg(names.join(", ")));
+}
+
+QStringList MainTrayApp::addKnownWords(const QStringList& words) {
+    QStringList added;
+    AppConfig copy;
+    {
+        std::lock_guard<std::mutex> lock(configMutex);
+        for (const QString& raw : words) {
+            const std::string w = raw.trimmed().toStdString();
+            const auto& list = sharedConfig.ignoreWords;
+            if (w.empty() || std::any_of(list.begin(), list.end(), [&](const std::string& s) { return lowered(s) == lowered(w); })) continue;
+            sharedConfig.ignoreWords.push_back(w);
+            added << raw.trimmed();
+        }
+        copy = sharedConfig;
+    }
+    if (added.isEmpty()) return added;
+    saveConfigToFile(copy);
+    pushConfig(); // before any revert, so the word is already protected when it reappears
+    for (const QString& w : added) runtime_->engine().learnWord(w.toStdWString());
+    appendLog(QString("[KNOWN_WORDS] Added %1").arg(added.join(", ")));
+    if (settingsDialog_ && settingsDialog_->isVisible()) settingsDialog_->loadFromConfig();
+    return added;
 }
 
 void MainTrayApp::rebindAddWordHotkey() {
@@ -442,7 +576,7 @@ void MainTrayApp::rebindAddWordHotkey() {
     };
     addWordHotkeyId_ = bind(ptext::addWordShortcut(idx));
     if (idx == 0) addWordAliasHotkeyId_ = bind(ptext::addWordShortcut(1));
-    addWordAction_->setText(tr("Add Highlighted Word to Known Words (%1)").arg(ptext::shortLabel(ptext::addWordShortcut(idx))));
+    addWordAction_->setText(tr("Add Highlighted Word (%1)").arg(ptext::shortLabel(ptext::addWordShortcut(idx))));
 }
 
 void MainTrayApp::openWalkthrough() {
@@ -500,6 +634,7 @@ void MainTrayApp::openPreferences() {
 }
 
 void MainTrayApp::quitApp() {
+    countCorrections(true);
     runtime_->stop();
     QApplication::quit();
 }

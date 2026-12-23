@@ -24,6 +24,10 @@ public:
     virtual std::string selectedText() = 0; // may block briefly: call from a worker thread
     virtual bool replaceSelection(const std::string& text) = 0;
 
+    // The app the user is working in, even while Inline's own menu or window is open.
+    struct App { std::string id, name; };
+    virtual App currentApp() = 0;
+
     struct PredictorInfo {
         bool modelAvailable = false;
         bool helperRunning = false;

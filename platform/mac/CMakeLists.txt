@@ -14,6 +14,7 @@ add_library(mac_platform_lib STATIC
     permissions.mm
     hook/synthetic_filter.cpp
     hook/tap_recovery.cpp
+    hook/key_translator.mm
     hook/mac_keyboard_hook.mm
     caret/secure_field_classifier.cpp
     caret/mac_caret_tracker.mm

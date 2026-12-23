@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 #include "core/config/config_json.h"
+#include "core/stats/usage_stats.h"
 #include "core/text/chars.h"
 #include "core/text/utf.h"
 #include <filesystem>
@@ -57,4 +58,27 @@ TEST(Config, SavingReplacesTheFileAtomically) {
     EXPECT_FALSE(std::filesystem::exists(path + ".tmp"));
     in.close();
     std::filesystem::remove_all(dir);
+}
+
+TEST(Config, TextShortcutsRoundTrip) {
+    AppConfig cfg;
+    cfg.replacements = {{"omw", "on my way, \"soon\""}, {"shrug", "\\_(o)_/"}};
+    cfg.learnFromUndo = false;
+    bool ok = false;
+    const AppConfig back = deserializeConfig(serializeConfig(cfg), ok);
+    EXPECT_EQ(back.replacements, cfg.replacements);
+    EXPECT_FALSE(back.learnFromUndo);
+}
+TEST(Stats, CountsByDayAndSurvivesSaving) {
+    UsageStats s;
+    s.add(100, 5);
+    s.add(103, 2);
+    s.add(103, 1);
+    s.add(140, 4); // more than a month later: old days drop out, the total stays
+    const UsageStats back = UsageStats::parse(s.serialize());
+    EXPECT_EQ(back.onDay(140), 4u);
+    EXPECT_EQ(back.onDay(103), 0u);
+    EXPECT_EQ(back.lastSevenDays(140), 4u);
+    EXPECT_EQ(back.total(), 12u);
+    EXPECT_EQ(UsageStats::parse("garbage").total(), 0u);
 }

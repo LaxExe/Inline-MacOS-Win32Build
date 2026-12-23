@@ -1,12 +1,14 @@
 cmake_minimum_required(VERSION 3.20)
 
 if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin" AND NOT CMAKE_TOOLCHAIN_FILE)
-    project(Inline VERSION 1.13.0 LANGUAGES C CXX OBJC OBJCXX)
+    project(Inline VERSION 1.14.0 LANGUAGES C CXX OBJC OBJCXX)
 else()
-    project(Inline VERSION 1.13.0 LANGUAGES C CXX)
+    project(Inline VERSION 1.14.0 LANGUAGES C CXX)
 endif()
 
 option(INLINE_BUILD_GUI "Build the Qt application (off = engine, platform layer and tests only)" ON)
+
+string(REGEX REPLACE "\\.0$" "" INLINE_SHORT_VERSION "${PROJECT_VERSION}")
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

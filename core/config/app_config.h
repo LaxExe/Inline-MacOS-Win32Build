@@ -23,11 +23,21 @@ inline std::vector<std::string> defaultGhostDisabledApps() {
 inline std::vector<std::string> defaultDisabledApps() {
 #ifdef _WIN32
     // These forward raw keys to another machine, which would receive the correction as garbage or twice.
-    return {"mstsc.exe", "msrdc.exe", "vmconnect.exe", "vmware.exe", "vmware-view.exe", "virtualboxvm.exe"};
+    std::vector<std::string> apps = defaultGhostDisabledApps(); // shell commands are not prose
+    for (const char* a : {"mstsc.exe", "msrdc.exe", "vmconnect.exe", "vmware.exe", "vmware-view.exe", "virtualboxvm.exe"}) apps.push_back(a);
+    return apps;
 #else
-    return {};
+    // Shell commands are not prose: "git stauts" should fail loudly, not turn into "git status" or something else.
+    return defaultGhostDisabledApps();
 #endif
 }
+
+// Typing `from` and then a space or punctuation inserts `to`.
+struct TextReplacement {
+    std::string from;
+    std::string to;
+    bool operator==(const TextReplacement& o) const { return from == o.from && to == o.to; }
+};
 
 struct AppConfig {
     bool masterEnabled = true;
@@ -40,6 +50,8 @@ struct AppConfig {
     float correctionAggressiveness = 0.5f;
     int   maxDictionaryEditDistance = 2;
     std::vector<std::string> ignoreWords;
+    std::vector<TextReplacement> replacements;
+    bool  learnFromUndo = true; // undoing the same correction twice saves the word as a known word
     bool  sentenceCorrectionEnabled = true;
     float sentenceCorrectionIntensity = 0.5f;
     bool  ghostTextEnabled = false; // Off by default (Beta feature under testing; experimental on Macs)

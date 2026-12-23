@@ -99,9 +99,11 @@ struct Live : ::testing::Test {
     static inline FILE* fromTarget = nullptr;
     static inline NSTask* task = nil;
     static inline int delayMs = 6;
+    static inline bool external = false;
 
     static void SetUpTestSuite() {
-        if (rt) return;
+        if (task) return;
+        external = std::getenv("INLINE_E2E_EXTERNAL") != nullptr;
         ASSERT_TRUE(AXIsProcessTrusted()) << "this process needs Accessibility permission";
         NSPipe *in = [NSPipe pipe], *out = [NSPipe pipe];
         task = [NSTask new];
@@ -113,6 +115,7 @@ struct Live : ::testing::Test {
         toTarget = fdopen(dup(in.fileHandleForWriting.fileDescriptor), "w");
         fromTarget = fdopen(dup(out.fileHandleForReading.fileDescriptor), "r");
         usleep(1500000);
+        if (external) return; // Inline.app is already running and does the correcting
         rt = PlatformRuntime::create();
         ASSERT_TRUE(rt->engine().loadDictionaries("dictionaries/frequency_dictionary_en_82_765.txt",
                                                   "dictionaries/frequency_bigramdictionary_en_243_342.txt"));
@@ -191,6 +194,40 @@ struct Rng {
 
 } // namespace
 
+// Against the packaged app: started separately with a shortcut configured (see mac-live.yml).
+struct PackagedApp : Live {
+    void SetUp() override { if (!external) GTEST_SKIP(); }
+    static void arrive(int f) {
+        ask("focus|" + std::to_string(f == kTextField ? kTextView : kTextField));
+        usleep(200000);
+        ask("focus|" + std::to_string(f));
+        usleep(400000);
+    }
+};
+TEST_F(PackagedApp, CorrectsExpandsAndUndoes) {
+    ask("set|1|");
+    arrive(kTextView);
+    type("I saw teh cat. omw ");
+    EXPECT_EQ(textOf(kTextView), "I saw the cat. On my way ");
+    type("\b");
+    EXPECT_EQ(textOf(kTextView), "I saw the cat. omw");
+}
+TEST_F(PackagedApp, LeavesHalfSeenWordsAlone) {
+    ask("set|1|my wo");
+    arrive(kTextView);
+    type("rld and teh ");
+    EXPECT_EQ(textOf(kTextView), "my world and the ");
+}
+
+// Every test below reaches the engine through a real keyboard layout, whichever one is active.
+TEST_F(Live, TextShortcutsExpandInARealApp) {
+    AppConfig cfg;
+    cfg.replacements = {{"addr", "12 King Street West, Toronto, ON M5H 1A1"}};
+    rt->engine().setConfig(cfg);
+    focus(kTextView);
+    type("send it to addr, ok");
+    EXPECT_EQ(textOf(kTextView), "Send it to 12 King Street West, Toronto, ON M5H 1A1, ok");
+}
 TEST_F(Live, CorrectsInFieldsAndTextViews) {
     for (int f : {kTextField, kTextView}) {
         focus(f);

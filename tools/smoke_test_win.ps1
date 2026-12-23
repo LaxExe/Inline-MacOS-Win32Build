@@ -11,7 +11,7 @@ $app = "$env:LOCALAPPDATA\Programs\Inline\Inline.exe"
 if (-not (Test-Path $app)) { throw "Installer did not install Inline.exe" }
 
 New-Item -ItemType Directory -Force "$env:APPDATA\Inline" | Out-Null
-'{"onboardingVersion": 3, "launchAtLogin": true}' | Set-Content "$env:APPDATA\Inline\config.json"
+'{"onboardingVersion": 3, "launchAtLogin": true, "learnFromUndo": false}' | Set-Content "$env:APPDATA\Inline\config.json"
 $p = Start-Process $app -ArgumentList "--background" -PassThru
 Start-Sleep 8
 if ($p.HasExited) { throw "Inline exited with code $($p.ExitCode)" }
@@ -21,6 +21,7 @@ Write-Host "Inline is running, working set $mb MB"
 $env:INLINE_E2E_EXTERNAL = "1"
 Push-Location "$root/$BuildDir"
 $code = 0
+# learnFromUndo is off above because these tests undo the same words on purpose.
 # Inline stops correcting a word once it has been undone twice, so each group gets a fresh session.
 foreach ($group in "E2E.SoakMatches*", "E2E.*-*SoakMatches*:*SwitchingFields*", "E2E.SwitchingFields*", "RealApps.Edge*", "RealApps.Notepad*") {
     & ./tests/e2e_typing.exe "--gtest_filter=$group" 2>&1 | Tee-Object -Append "$logs/typing.log"
