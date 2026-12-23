@@ -24,6 +24,15 @@ Push-Location "$root/$BuildDir"
 $code = $LASTEXITCODE
 Pop-Location
 if ($p.HasExited) { throw "Inline crashed during the typing test, code $($p.ExitCode)" }
+# Upgrade in place while the app is running
+Start-Process $setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/LOG=$logs\upgrade.log" -Wait
+Start-Sleep 1
+if (-not $p.HasExited) { throw "Upgrade did not stop the running copy" }
+$p = Start-Process $app -ArgumentList "--background" -PassThru
+Start-Sleep 8
+if ($p.HasExited) { throw "Inline did not start after an upgrade, code $($p.ExitCode)" }
+$run = (Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -ErrorAction SilentlyContinue).Inline
+Write-Host "Start with Windows entry: $run"
 $cpu0 = (Get-Process -Id $p.Id).TotalProcessorTime.TotalMilliseconds
 Start-Sleep 10
 $cpu = ((Get-Process -Id $p.Id).TotalProcessorTime.TotalMilliseconds - $cpu0) / 100

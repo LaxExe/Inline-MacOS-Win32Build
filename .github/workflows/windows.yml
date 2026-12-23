@@ -71,15 +71,19 @@ jobs:
       - name: UI tests
         run: ctest --test-dir build --output-on-failure -R "TrayState|SettingsBinding|HotkeyBlocklist" --timeout 90
       - name: Ghost text with the bundled model
+        if: success() || failure()
         run: |
           cd build
           tests\e2e_typing.exe --gtest_filter=Ghost.*
       - name: UI snapshots
+        if: success() || failure()
         run: build\gui\ui_snapshot.exe build\ui
       - name: Package
+        if: success() || failure()
         shell: pwsh
         run: ./tools/package_win.ps1 -BuildDir build
       - name: Install silently and type into the installed app
+        if: success() || failure()
         shell: pwsh
         run: ./tools/smoke_test_win.ps1 -BuildDir build
       - uses: actions/upload-artifact@v4

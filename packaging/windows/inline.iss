@@ -41,3 +41,15 @@ Filename: "{sys}\taskkill.exe"; Parameters: "/im InlinePredictor.exe /f"; Flags:
 [Registry]
 ; Written by the app itself when "Launch at login" is on; removed with it.
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "Inline"; Flags: uninsdeletevalue
+
+[Code]
+// Upgrading while Inline runs: it lives in the tray, so ask Windows to stop it before files are replaced.
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Code: Integer;
+begin
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/im Inline.exe /f', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/im InlinePredictor.exe /f', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  Sleep(300);
+  Result := '';
+end;

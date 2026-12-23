@@ -10,6 +10,16 @@
 // Runs before anything reads the config, however this binary is started.
 static const bool kSandboxed = qputenv("INLINE_DATA_DIR", (QDir::tempPath() + "/inline_test_data").toLocal8Bit());
 
+// One QApplication for the whole process, exactly as in the real app. Qt does not support recreating it once
+// fonts and icons have been cached.
+static void ensureApp() {
+    static int argc = 1;
+    static char name[] = "test";
+    static char* argv[] = {name, nullptr};
+    static QApplication* app = new QApplication(argc, argv);
+    (void)app;
+}
+
 TEST(SettingsBinding, AggressivenessSliderMapsToUnitRange) {
     EXPECT_FLOAT_EQ(sliderPositionToAggressiveness(0),   0.0f);
     EXPECT_FLOAT_EQ(sliderPositionToAggressiveness(100), 1.0f);
@@ -50,13 +60,7 @@ TEST(SettingsBinding, GhostTextCombosRoundTrip) {
 }
 
 TEST(SettingsBinding, ToggleSwitchVisuallyReflectsOnState) {
-    int argc = 0;
-    char* argv[] = {nullptr};
-    QApplication* app = qobject_cast<QApplication*>(QCoreApplication::instance());
-    std::unique_ptr<QApplication> ownedApp;
-    if (!app) {
-        ownedApp = std::make_unique<QApplication>(argc, argv);
-    }
+    ensureApp();
 
     ToggleSwitch toggle;
     toggle.setChecked(true);
@@ -69,13 +73,7 @@ TEST(SettingsBinding, ToggleSwitchVisuallyReflectsOnState) {
 }
 
 TEST(SettingsBinding, PermissionDialogHasThreeCleanSlides) {
-    int argc = 0;
-    char* argv[] = {nullptr};
-    QApplication* app = qobject_cast<QApplication*>(QCoreApplication::instance());
-    std::unique_ptr<QApplication> ownedApp;
-    if (!app) {
-        ownedApp = std::make_unique<QApplication>(argc, argv);
-    }
+    ensureApp();
 
     EXPECT_EQ(PermissionDialog::kSlideCount, 3);
     PermissionDialog dlg(nullptr, 0);
@@ -103,13 +101,7 @@ TEST(SettingsBinding, PermissionDialogHasThreeCleanSlides) {
 }
 
 TEST(SettingsBinding, SettingsDialogTitleVocabularyAndExcludedAppsWorkCleanly) {
-    int argc = 0;
-    char* argv[] = {nullptr};
-    QApplication* app = qobject_cast<QApplication*>(QCoreApplication::instance());
-    std::unique_ptr<QApplication> ownedApp;
-    if (!app) {
-        ownedApp = std::make_unique<QApplication>(argc, argv);
-    }
+    ensureApp();
 
     // Backup real config file on disk so test leaves user settings untouched
     const std::string cfgPath = getDefaultConfigPath();
@@ -168,13 +160,7 @@ TEST(SettingsBinding, SettingsDialogTitleVocabularyAndExcludedAppsWorkCleanly) {
 }
 
 TEST(SettingsBinding, SettingsDialogRendersWithoutWidthSpillover) {
-    int argc = 0;
-    char* argv[] = {nullptr};
-    QApplication* app = qobject_cast<QApplication*>(QCoreApplication::instance());
-    std::unique_ptr<QApplication> ownedApp;
-    if (!app) {
-        ownedApp = std::make_unique<QApplication>(argc, argv);
-    }
+    ensureApp();
 
     SettingsDialog dlg;
     dlg.resize(880, 640);
