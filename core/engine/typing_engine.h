@@ -68,6 +68,9 @@ public:
     void undoLastCorrection();
     void learnWord(const std::wstring& word);
 
+    // What would be typed instead of `word`? Empty if it would be left alone. Changes nothing.
+    std::wstring previewCorrection(const std::wstring& word, const std::wstring& previousWord);
+
     // The last few edits, newest first, so the user can say "never do that again". Held in memory only.
     struct RecentCorrection { std::wstring original, corrected; };
     std::vector<RecentCorrection> recentCorrections();

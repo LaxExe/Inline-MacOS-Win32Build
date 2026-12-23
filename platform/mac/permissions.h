@@ -52,3 +52,8 @@ void lastOtherApp(std::string& id, std::string& name); // most recent frontmost 
 bool startedAtLogin();            // launched by macOS while the user was logging in, not by the user
 bool systemAutocorrectIsOn();     // macOS would "correct" words that Inline deliberately left alone
 void openSystemAutocorrectSettings();
+
+// Uninstalling. The app goes to the Trash, never straight to deletion, so it can be put back.
+bool canUninstall(std::string& whyNot);
+bool uninstallApplication(bool deleteData, std::string& problem);
+void restartApplication(); // starts a fresh copy that waits for this one to quit

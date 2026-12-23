@@ -53,3 +53,32 @@ begin
   Sleep(300);
   Result := '';
 end;
+
+// Uninstalling keeps the user's words and settings unless they say otherwise. The question is asked when they
+// uninstall from Windows Settings; Inline's own button passes the answer with /DELETEDATA=1.
+var
+  DeleteUserData: Boolean;
+
+function InitializeUninstall(): Boolean;
+begin
+  DeleteUserData := ExpandConstant('{param:DELETEDATA|0}') = '1';
+  if (not DeleteUserData) and (not UninstallSilent()) then
+    DeleteUserData := MsgBox('Also delete your saved words, text shortcuts, settings and statistics?' + #13#10 + #13#10 +
+      'Choose No to keep them in case you install Inline again.', mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES;
+  Result := True;
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if (CurUninstallStep = usPostUninstall) and DeleteUserData then
+  begin
+    DeleteFile(ExpandConstant('{userappdata}\Inline\config.json'));
+    DeleteFile(ExpandConstant('{userappdata}\Inline\config.json.tmp'));
+    DeleteFile(ExpandConstant('{userappdata}\Inline\stats.txt'));
+    RemoveDir(ExpandConstant('{userappdata}\Inline'));
+    DeleteFile(ExpandConstant('{localappdata}\Inline\Logs\app.log'));
+    DeleteFile(ExpandConstant('{localappdata}\Inline\Logs\diagnostic.log'));
+    RemoveDir(ExpandConstant('{localappdata}\Inline\Logs'));
+    RemoveDir(ExpandConstant('{localappdata}\Inline'));
+  end;
+end;

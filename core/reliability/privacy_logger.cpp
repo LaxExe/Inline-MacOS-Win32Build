@@ -24,6 +24,14 @@ void PrivacyLogger::init(const std::string& appName) {
     safeLogFile_.open(logDir_ + "/app.log", std::ios::out | std::ios::app);
 }
 
+void PrivacyLogger::close() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    safeLogFile_.close();
+    diagLogFile_.close();
+    diagnosticMode_ = false;
+    logDir_.clear();
+}
+
 void PrivacyLogger::logEvent(const std::string& eventType, int64_t elapsedNs, int errorCode) {
     std::lock_guard<std::mutex> lock(mutex_);
     auto now = std::chrono::system_clock::now().time_since_epoch();

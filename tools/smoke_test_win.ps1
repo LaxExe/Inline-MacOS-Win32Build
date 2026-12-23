@@ -51,7 +51,43 @@ $cpu = ((Get-Process -Id $p.Id).TotalProcessorTime.TotalMilliseconds - $cpu0) / 
 Write-Host ("Idle CPU over 10 s: {0:N2}% of one core" -f $cpu)
 Copy-Item "$env:LOCALAPPDATA\Inline\Logs\*" $logs -ErrorAction SilentlyContinue
 
+# A copy started with --restarted waits for the old one to close
+$second = Start-Process $app -ArgumentList "--background", "--restarted" -PassThru
+Start-Sleep 2
+Stop-Process -Id $p.Id -Force
+Start-Sleep 7
+if ($second.HasExited) { throw "The restarted copy did not take over" }
+
+# First-run setup, as a new user sees it
+Stop-Process -Id $second.Id -Force; Start-Sleep 1
+$config = "$env:APPDATA\Inline\config.json"
+Move-Item $config "$logs\config.saved.json" -Force
+$first = Start-Process $app -PassThru
+Start-Sleep 7
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+$screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+$shot = New-Object System.Drawing.Bitmap $screen.Width, $screen.Height
+[System.Drawing.Graphics]::FromImage($shot).CopyFromScreen(0, 0, 0, 0, $shot.Size)
+$shot.Save("$logs\first-run.png")
+if ($first.HasExited) { throw "Inline exited during first-run setup" }
+Stop-Process -Id $first.Id -Force; Start-Sleep 1
+Copy-Item "$logs\config.saved.json" $config -Force
+
+function Wait-Gone($path) {
+    for ($i = 0; $i -lt 60 -and (Test-Path $path); $i++) { Start-Sleep -Milliseconds 500 }
+    if (Test-Path $path) { throw "Still there after uninstalling: $path" }
+}
+# Uninstalling keeps words and settings unless asked
 Start-Process "$env:LOCALAPPDATA\Programs\Inline\unins000.exe" -ArgumentList "/VERYSILENT" -Wait
-Start-Sleep 3
-if (Test-Path $app) { throw "Uninstall left Inline.exe behind" }
+Wait-Gone $app
+if (-not (Test-Path $config)) { throw "Uninstall deleted the user's settings without being asked" }
+if ((Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -ErrorAction SilentlyContinue).Inline) { throw "Startup entry left behind" }
+# Inline's own Uninstall button with "also delete my data"
+Start-Process $setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES" -Wait
+$own = Start-Process $app -ArgumentList "--uninstall", "--delete-data" -PassThru -Wait
+if ($own.ExitCode -ne 0) { throw "Inline --uninstall failed" }
+Wait-Gone $app
+Wait-Gone "$env:APPDATA\Inline"
+Wait-Gone "$env:LOCALAPPDATA\Inline"
+Write-Host "Uninstall verified: data kept by default, removed when asked"
 if ($code -ne 0) { throw "Typing test failed" }

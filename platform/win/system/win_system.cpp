@@ -336,3 +336,40 @@ bool systemAutocorrectIsOn() {
 void openSystemAutocorrectSettings() {
     ShellExecuteW(nullptr, L"open", L"ms-settings:typing", nullptr, nullptr, SW_SHOWNORMAL);
 }
+
+static std::wstring ownPath() {
+    wchar_t path[1024];
+    return std::wstring(path, GetModuleFileNameW(nullptr, path, 1024));
+}
+
+static std::wstring uninstallerPath() {
+    const std::wstring exe = ownPath();
+    return exe.substr(0, exe.find_last_of(L'\\')) + L"\\unins000.exe";
+}
+
+static bool launch(const std::wstring& exe, const std::wstring& args) {
+    std::wstring cmd = L"\"" + exe + L"\" " + args;
+    STARTUPINFOW si = {};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi = {};
+    if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) return false;
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return true;
+}
+
+bool canUninstall(std::string& whyNot) {
+    if (GetFileAttributesW(uninstallerPath().c_str()) != INVALID_FILE_ATTRIBUTES) return true;
+    whyNot = "This copy of Inline was not installed with Setup. Quit Inline and delete its folder.";
+    return false;
+}
+
+bool uninstallApplication(bool deleteData, std::string& problem) {
+    if (!canUninstall(problem)) return false;
+    // The user has already confirmed in Inline, so the uninstaller does not ask again.
+    if (launch(uninstallerPath(), std::wstring(L"/SILENT /SUPPRESSMSGBOXES") + (deleteData ? L" /DELETEDATA=1" : L""))) return true;
+    problem = "The uninstaller could not be started. Remove Inline from Windows Settings, under Installed apps.";
+    return false;
+}
+
+void restartApplication() { launch(ownPath(), L"--restarted"); }

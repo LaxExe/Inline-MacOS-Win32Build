@@ -3,6 +3,7 @@
 add_library(core_lib STATIC
     text/utf.cpp
     platform/app_paths.cpp
+    platform/user_data.cpp
     buffers/buffer_gate.cpp
     buffers/sentence_tracker.cpp
     buffers/word_boundary.cpp

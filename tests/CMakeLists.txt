@@ -38,7 +38,7 @@ add_test(NAME GoldenParity COMMAND ${CMAKE_COMMAND}
 
 if(INLINE_BUILD_GUI)
     inline_test(TrayState       test_tray_state       SOURCES unit/test_tray_state.cpp       LIBS gui_lib)
-    inline_test(SettingsBinding test_settings_binding SOURCES unit/test_settings_binding.cpp LIBS gui_lib)
+    inline_test(SettingsBinding test_settings_binding SOURCES unit/test_settings_binding.cpp LIBS gui_lib Qt6::Test)
     inline_test(HotkeyBlocklist test_hotkey_blocklist SOURCES unit/test_hotkey_blocklist.cpp LIBS gui_lib)
 endif()
 

@@ -4,6 +4,7 @@
 #include "gui/settings_dialog.h"
 #include <QApplication>
 #include <QDir>
+#include <QThread>
 
 int main(int argc, char** argv) {
     qputenv("INLINE_DATA_DIR", (QDir::tempPath() + "/inline_snapshot_data").toLocal8Bit());
@@ -29,7 +30,7 @@ int main(int argc, char** argv) {
         for (int slide = 0; slide < PermissionDialog::kSlideCount; ++slide) {
             PermissionDialog dlg(nullptr, slide);
             dlg.show();
-            app.processEvents();
+            for (int i = 0; i < 8; ++i) { QThread::msleep(15); app.processEvents(); } // let zero-delay timers run
             dlg.grab().save(QString("%1/onboarding-%2-%3.png").arg(out, tag).arg(slide));
         }
     }

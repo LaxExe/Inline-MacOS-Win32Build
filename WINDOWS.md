@@ -16,6 +16,11 @@ The installer is not code-signed yet, so Windows SmartScreen shows a warning the
 | Turn ghost text on or off | `Ctrl+Alt+Shift+G` |
 | Accept ghost text | `Tab` |
 
+## Uninstall
+
+Settings > General > Uninstall, or Windows Settings > Apps > Installed apps. Your words and settings are kept unless
+you choose to delete them. For scripts: `Inline.exe --uninstall [--delete-data]`.
+
 ## How it fits together
 
 ```

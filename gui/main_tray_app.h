@@ -31,7 +31,7 @@ public slots:
     void addSelectedWordToKnownWords();
     void openPreferences();
     void openPermissions();
-    void openWalkthrough();
+    void openWalkthrough(bool straightToPermissions = false);
     void clearAllBuffers();
     void quitApp();
 
@@ -48,6 +48,9 @@ private:
     void pauseFor(qint64 seconds); // 0 = resume
     bool isTimedPause() const { return pausedUntil_.isValid() && QDateTime::currentDateTime() < pausedUntil_; }
     void toggleCurrentApp();
+    void deleteDataAndRestart();
+    void uninstall(bool alsoDeleteData);
+    void stopWriting(); // nothing may recreate the files we are about to delete
     void countCorrections(bool saveNow);
     void notify(const QString& title, const QString& text);
     void appendLog(const QString& msg);
@@ -73,6 +76,7 @@ private:
     uint64_t countedCorrections_ = 0;
     int secondsSinceStatsSave_ = 0;
     bool statsDirty_ = false;
+    bool writingStopped_ = false;
 
     QTimer* housekeepingTimer_ = nullptr;
     std::string pushedConfig_;

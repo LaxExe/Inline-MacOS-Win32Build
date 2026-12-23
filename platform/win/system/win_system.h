@@ -42,3 +42,8 @@ PowerState currentPowerState();
 inline bool startedAtLogin() { return false; } // Windows passes --background instead
 bool systemAutocorrectIsOn();     // "Autocorrect misspelled words" for hardware keyboards; off unless enabled
 void openSystemAutocorrectSettings();
+
+// Uninstalling hands over to the uninstaller that Setup placed beside Inline.exe.
+bool canUninstall(std::string& whyNot);
+bool uninstallApplication(bool deleteData, std::string& problem);
+void restartApplication(); // starts a fresh copy that waits for this one to quit

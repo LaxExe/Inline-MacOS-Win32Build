@@ -19,6 +19,7 @@
 #include <QDateTime>
 #include <QFileDialog>
 #include <QFileIconProvider>
+#include <QCheckBox>
 #include <QLocale>
 #include <QMessageBox>
 #include <QFileInfo>
@@ -1001,6 +1002,9 @@ void SettingsDialog::applyTheme(ThemePreviewCard::ThemeMode mode) {
         "QPushButton:hover {"
         "  background-color: %6;"
         "}"
+        "QPushButton#dangerBtn {"
+        "  color: #DC2626;"
+        "}"
         "QPushButton#primaryBtn {"
         "  background-color: #16A34A;"
         "  border: 1px solid #15803D;"
@@ -1477,10 +1481,10 @@ QWidget* SettingsDialog::createGeneralPage() {
     card3Layout->setContentsMargins(0, 0, 0, 0);
     card3Layout->setSpacing(0);
 
-    auto* walkthroughBtn = new QPushButton(tr("Open Walkthrough"), card3);
+    auto* walkthroughBtn = new QPushButton(tr("Open Guide"), card3);
     walkthroughBtn->setCursor(Qt::PointingHandCursor);
     connect(walkthroughBtn, &QPushButton::clicked, this, &SettingsDialog::openWizard);
-    card3Layout->addWidget(createSettingRow(IconType::Book, tr("Feature Walkthrough & Setup"), tr("View the interactive 3-step guide covering autocorrect, shortcuts, and permissions."), walkthroughBtn, false));
+    card3Layout->addWidget(createSettingRow(IconType::Book, tr("Setup Guide"), tr("Go through the short first-run setup again."), walkthroughBtn, false));
 
     auto* backup = new QWidget(card3);
     auto* backupRow = new QHBoxLayout(backup);
@@ -1503,6 +1507,22 @@ QWidget* SettingsDialog::createGeneralPage() {
     });
     card3Layout->addWidget(createSettingRow(IconType::Message, tr("Feedback"), tr("Send a bug report or feature idea directly to the person who maintains Inline."), feedbackBtn, true));
     layout->addWidget(card3);
+
+    auto* removeCard = createSettingCard();
+    auto* removeLayout = new QVBoxLayout(removeCard);
+    removeLayout->setContentsMargins(0, 0, 0, 0);
+    removeLayout->setSpacing(0);
+    auto* deleteBtn = new QPushButton(tr("Delete Data..."), removeCard);
+    auto* uninstallBtn = new QPushButton(tr("Uninstall..."), removeCard);
+    for (QPushButton* b : {deleteBtn, uninstallBtn}) {
+        b->setObjectName("dangerBtn");
+        b->setCursor(Qt::PointingHandCursor);
+    }
+    connect(deleteBtn, &QPushButton::clicked, this, &SettingsDialog::onDeleteDataClicked);
+    connect(uninstallBtn, &QPushButton::clicked, this, &SettingsDialog::onUninstallClicked);
+    removeLayout->addWidget(createSettingRow(IconType::Shield, tr("Delete My Data"), tr("Erase your saved words, shortcuts, settings, statistics and logs, then start fresh."), deleteBtn, false));
+    removeLayout->addWidget(createSettingRow(IconType::Laptop, tr("Uninstall Inline"), tr("Remove Inline from this %1. You choose whether to keep your words and settings.").arg(ptext::kDevice), uninstallBtn, true));
+    layout->addWidget(removeCard);
 
     layout->addStretch();
     return wrapInPageScrollArea(content);
@@ -3027,6 +3047,37 @@ void SettingsDialog::onImportSettings() {
     saveConfigToFile(imported);
     loadFromConfig();
     emit configChanged();
+}
+
+void SettingsDialog::onDeleteDataClicked() {
+    QMessageBox box(QMessageBox::Warning, tr("Delete your Inline data?"),
+                    tr("This erases your saved words, text shortcuts, settings, statistics and logs from this %1.").arg(ptext::kDevice),
+                    QMessageBox::Cancel, this);
+    box.setInformativeText(tr("It cannot be undone. Use Export first if you may want them back. Inline will restart as if newly installed."));
+    QPushButton* erase = box.addButton(tr("Delete Data"), QMessageBox::DestructiveRole);
+    box.setDefaultButton(QMessageBox::Cancel);
+    box.exec();
+    if (box.clickedButton() == erase) emit deleteDataRequested();
+}
+
+void SettingsDialog::onUninstallClicked() {
+    std::string whyNot;
+    if (!canUninstall(whyNot)) {
+        QMessageBox::information(this, tr("Uninstall Inline"), QString::fromStdString(whyNot));
+        return;
+    }
+#ifdef _WIN32
+    const QString what = tr("Inline will close and be removed from this PC.");
+#else
+    const QString what = tr("Inline will close, move to the Trash, and give up its permissions.");
+#endif
+    QMessageBox box(QMessageBox::Question, tr("Uninstall Inline?"), what, QMessageBox::Cancel, this);
+    auto* alsoData = new QCheckBox(tr("Also delete my words, shortcuts and settings"), &box);
+    box.setCheckBox(alsoData);
+    QPushButton* go = box.addButton(tr("Uninstall"), QMessageBox::DestructiveRole);
+    box.setDefaultButton(QMessageBox::Cancel);
+    box.exec();
+    if (box.clickedButton() == go) emit uninstallRequested(alsoData->isChecked());
 }
 
 void SettingsDialog::appendLog(const QString& msg) {

@@ -1,8 +1,10 @@
 #include <gtest/gtest.h>
 #include "core/config/config_json.h"
+#include "core/platform/user_data.h"
 #include "core/stats/usage_stats.h"
 #include "core/text/chars.h"
 #include "core/text/utf.h"
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 
@@ -81,4 +83,29 @@ TEST(Stats, CountsByDayAndSurvivesSaving) {
     EXPECT_EQ(back.lastSevenDays(140), 4u);
     EXPECT_EQ(back.total(), 12u);
     EXPECT_EQ(UsageStats::parse("garbage").total(), 0u);
+}
+
+TEST(UserData, DeletesEverythingWeWroteAndNothingElse) {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / "inline_delete_test";
+    fs::remove_all(dir);
+    fs::create_directories(dir / "logs");
+#ifdef _WIN32
+    _putenv_s("INLINE_DATA_DIR", dir.string().c_str());
+#else
+    setenv("INLINE_DATA_DIR", dir.string().c_str(), 1);
+#endif
+    for (const auto& f : userDataFiles()) std::ofstream(f) << "x";
+    std::ofstream(dir / "notes-i-put-here.txt") << "mine";
+    EXPECT_TRUE(deleteUserData().empty());
+    for (const auto& f : userDataFiles()) EXPECT_FALSE(fs::exists(f)) << f;
+    EXPECT_TRUE(fs::exists(dir / "notes-i-put-here.txt"));
+    fs::remove(dir / "notes-i-put-here.txt");
+    EXPECT_TRUE(deleteUserData().empty()) << "deleting twice is fine";
+    EXPECT_FALSE(fs::exists(dir)) << "empty folders go too";
+#ifdef _WIN32
+    _putenv_s("INLINE_DATA_DIR", "");
+#else
+    unsetenv("INLINE_DATA_DIR");
+#endif
 }

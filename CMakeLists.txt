@@ -23,7 +23,7 @@ if(MSVC)
 endif()
 
 if(INLINE_BUILD_GUI)
-    find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets)
+    find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Test)
 endif()
 
 # GoogleTest

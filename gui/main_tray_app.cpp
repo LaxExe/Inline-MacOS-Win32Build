@@ -1,6 +1,7 @@
 #include "gui/main_tray_app.h"
 #include "core/config/config_json.h"
 #include "core/platform/app_paths.h"
+#include "core/platform/user_data.h"
 #include "core/reliability/privacy_logger.h"
 #include "core/text/utf.h"
 #include "gui/permission_dialog.h"
@@ -13,6 +14,7 @@
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QLineEdit>
+#include <QMessageBox>
 #include <QPainter>
 #include <QPixmap>
 #include <QPlainTextEdit>
@@ -159,6 +161,11 @@ MainTrayApp::MainTrayApp(QObject* parent) : QObject(parent), runtime_(PlatformRu
             notify(tr("Got it"), tr("Inline will leave \"%1\" alone from now on. You can remove it in Vocabulary.").arg(word));
         }, Qt::QueuedConnection);
     });
+    PermissionDialog::setEngineHooks({
+        [this](const QString& word, const QString& previous) {
+            return QString::fromStdWString(runtime_->engine().previewCorrection(word.toStdWString(), previous.toStdWString()));
+        },
+        [this]() -> quint64 { return runtime_->engine().stats().corrections; }});
     {
         std::ifstream in(statsPath(), std::ios::binary);
         stats_ = UsageStats::parse(std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>()));
@@ -173,6 +180,7 @@ MainTrayApp::MainTrayApp(QObject* parent) : QObject(parent), runtime_(PlatformRu
 }
 
 MainTrayApp::~MainTrayApp() {
+    PermissionDialog::setEngineHooks({});
     runtime_->engine().setLogSink(nullptr);
     runtime_->engine().setRejectedTwiceHandler(nullptr);
     countCorrections(true);
@@ -238,6 +246,7 @@ void MainTrayApp::clearAllBuffers() {
 }
 
 void MainTrayApp::onHousekeeping() {
+    if (writingStopped_) return;
     if (QFile::exists(showTriggerPath())) {
         QFile::remove(showTriggerPath());
         openPreferences();
@@ -322,12 +331,17 @@ void MainTrayApp::setupTray() {
 
     trayMenu_->addAction(tr("Inline Settings..."), this, &MainTrayApp::openPreferences);
     QMenu* more = trayMenu_->addMenu(tr("Help"));
-    more->addAction(tr("Feature Walkthrough..."), this, &MainTrayApp::openWalkthrough);
+    more->addAction(tr("Setup Guide..."), this, [this]() { openWalkthrough(); });
 #ifdef _WIN32
     more->addAction(tr("System Status..."), this, &MainTrayApp::openPermissions);
 #else
     more->addAction(tr("System Permissions..."), this, &MainTrayApp::openPermissions);
 #endif
+    more->addAction(tr("Uninstall Inline..."), this, [this]() {
+        openPreferences();
+        settingsDialog_->setPage(0);
+        QMetaObject::invokeMethod(settingsDialog_.get(), "onUninstallClicked", Qt::QueuedConnection);
+    });
     more->addAction(tr("Forget Typing Buffer"), this, [this]() {
         clearAllBuffers();
         runtime_->engine().forgetRecentCorrections();
@@ -406,6 +420,7 @@ void MainTrayApp::toggleCurrentApp() {
 }
 
 void MainTrayApp::countCorrections(bool saveNow) {
+    if (writingStopped_) return;
     const auto s = runtime_->engine().stats();
     // An undone correction was not a help, so it does not count.
     const uint64_t net = s.corrections > s.undos ? s.corrections - s.undos : 0;
@@ -579,10 +594,10 @@ void MainTrayApp::rebindAddWordHotkey() {
     addWordAction_->setText(tr("Add Highlighted Word (%1)").arg(ptext::shortLabel(ptext::addWordShortcut(idx))));
 }
 
-void MainTrayApp::openWalkthrough() {
+void MainTrayApp::openWalkthrough(bool straightToPermissions) {
     runtime_->engine().dismissGhost();
     bringAppToFront();
-    PermissionDialog dlg(nullptr, PermissionDialog::kHowItWorksSlide);
+    PermissionDialog dlg(nullptr, straightToPermissions ? PermissionDialog::kAccessSlide : PermissionDialog::kTypoSlide);
     dlg.show();
     dlg.raise();
     dlg.activateWindow();
@@ -598,7 +613,7 @@ void MainTrayApp::openWalkthrough() {
 void MainTrayApp::openPermissions() {
     runtime_->engine().dismissGhost();
     bringAppToFront();
-    PermissionDialog dlg(nullptr, PermissionDialog::kPermissionSlide);
+    PermissionDialog dlg(nullptr, PermissionDialog::kAccessSlide);
     dlg.show();
     dlg.raise();
     dlg.activateWindow();
@@ -611,6 +626,8 @@ void MainTrayApp::openPreferences() {
     bringAppToFront();
     if (!settingsDialog_) {
         settingsDialog_ = std::make_unique<SettingsDialog>();
+        connect(settingsDialog_.get(), &SettingsDialog::deleteDataRequested, this, &MainTrayApp::deleteDataAndRestart, Qt::QueuedConnection);
+        connect(settingsDialog_.get(), &SettingsDialog::uninstallRequested, this, &MainTrayApp::uninstall, Qt::QueuedConnection);
         connect(settingsDialog_.get(), &SettingsDialog::configChanged, this, [this]() {
             pushConfig();
             updateTrayIcon();
@@ -623,6 +640,7 @@ void MainTrayApp::openPreferences() {
             if (!smart) runtime_->shutdownPredictor();
         });
     }
+    settingsDialog_->updateStats(stats_.onDay(today()), stats_.lastSevenDays(today()), stats_.total());
     settingsDialog_->updateStatusInfo(runtime_->hookRunning(), runtime_->engine().wordCount());
     const auto p = runtime_->predictorInfo();
     settingsDialog_->updatePredictorInfo(p.modelAvailable, p.helperRunning, p.circuitTripped, p.lowPower, p.latencyMs);
@@ -631,6 +649,39 @@ void MainTrayApp::openPreferences() {
     settingsDialog_->raise();
     settingsDialog_->activateWindow();
     runtime_->engine().setLogEnabled(true);
+}
+
+void MainTrayApp::stopWriting() {
+    countCorrections(true);
+    writingStopped_ = true;
+    if (settingsDialog_) settingsDialog_->hide();
+    runtime_->stop();
+    PrivacyLogger::instance().close();
+}
+
+void MainTrayApp::deleteDataAndRestart() {
+    stopWriting();
+    const auto failed = deleteUserData();
+    if (!failed.empty()) {
+        QMessageBox::warning(nullptr, tr("Some data could not be deleted"),
+                             tr("Another program may be using it. Delete this file yourself:\n%1").arg(QString::fromStdString(failed.front())));
+    }
+    restartApplication();
+    QApplication::quit();
+}
+
+void MainTrayApp::uninstall(bool alsoDeleteData) {
+    std::string problem;
+    if (!canUninstall(problem)) {
+        QMessageBox::warning(nullptr, tr("Uninstall Inline"), QString::fromStdString(problem));
+        return;
+    }
+    stopWriting();
+    if (!uninstallApplication(alsoDeleteData, problem)) {
+        QMessageBox::warning(nullptr, tr("Inline was not uninstalled"), QString::fromStdString(problem));
+        restartApplication(); // nothing was removed, so carry on as before
+    }
+    QApplication::quit();
 }
 
 void MainTrayApp::quitApp() {

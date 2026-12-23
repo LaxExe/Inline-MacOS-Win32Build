@@ -1,4 +1,6 @@
 #include "platform/mac/permissions.h"
+#include "core/platform/user_data.h"
+#include "platform/mac/login/login_item.h"
 #include "platform/mac/caret/mac_caret_tracker.h"
 #include "platform/mac/hook/synthetic_filter.h"
 #import <Cocoa/Cocoa.h>
@@ -788,4 +790,57 @@ bool systemAutocorrectIsOn() {
 
 void openSystemAutocorrectSettings() {
     [[NSWorkspace sharedWorkspace] openURL:[NSURL URLWithString:@"x-apple.systempreferences:com.apple.Keyboard-Settings.extension"]];
+}
+
+bool canUninstall(std::string& whyNot) {
+    NSURL* app = [[NSBundle mainBundle] bundleURL];
+    if (![app.pathExtension isEqualToString:@"app"]) {
+        whyNot = "This copy of Inline is not an installed app.";
+        return false;
+    }
+    if (![[NSFileManager defaultManager] isWritableFileAtPath:app.URLByDeletingLastPathComponent.path]) {
+        whyNot = "Inline is running from a disk image or a folder you cannot change. Move Inline to the Trash yourself.";
+        return false;
+    }
+    return true;
+}
+
+static void run(NSString* tool, NSArray<NSString*>* args) {
+    NSTask* task = [NSTask new];
+    task.executableURL = [NSURL fileURLWithPath:tool];
+    task.arguments = args;
+    task.standardOutput = [NSFileHandle fileHandleWithNullDevice];
+    task.standardError = [NSFileHandle fileHandleWithNullDevice];
+    if ([task launchAndReturnError:nil]) [task waitUntilExit];
+}
+
+bool uninstallApplication(bool deleteData, std::string& problem) {
+    if (!canUninstall(problem)) return false;
+    NSURL* app = [[NSBundle mainBundle] bundleURL];
+    NSString* bundleId = [[NSBundle mainBundle] bundleIdentifier];
+    setLaunchAtLogin(false);
+    NSError* error = nil;
+    if (![[NSFileManager defaultManager] trashItemAtURL:app resultingItemURL:nil error:&error]) {
+        problem = error ? error.localizedDescription.UTF8String : "Inline could not be moved to the Trash.";
+        return false;
+    }
+    // Only once the app is really gone: take back the permissions it was given, and its data if asked.
+    if (bundleId.length > 0) {
+        run(@"/usr/bin/tccutil", @[@"reset", @"Accessibility", bundleId]);
+        run(@"/usr/bin/tccutil", @[@"reset", @"ListenEvent", bundleId]);
+    }
+    if (deleteData) {
+        deleteUserData();
+        if (bundleId.length > 0) [[NSUserDefaults standardUserDefaults] removePersistentDomainForName:bundleId];
+    }
+    return true;
+}
+
+void restartApplication() {
+    NSURL* app = [[NSBundle mainBundle] bundleURL];
+    if (![app.pathExtension isEqualToString:@"app"]) return;
+    NSTask* task = [NSTask new];
+    task.executableURL = [NSURL fileURLWithPath:@"/usr/bin/open"];
+    task.arguments = @[@"-n", app.path, @"--args", @"--restarted"];
+    [task launchAndReturnError:nil];
 }

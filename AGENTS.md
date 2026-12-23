@@ -79,7 +79,7 @@ Outputs compressed `dist/Inline-vX.X-macOS.dmg` with `/Applications` drag-and-dr
   - Monochrome icon badges (`34x34`, background `#F3F4F6`, border `#E5E7EB`, dark ink strokes `#111827`).
   - No amber, orange, or yellow backgrounds on badges.
   - Responsive layout: Text areas (`ignoreWordsEdit_`, `disabledAppsEdit_`, `liveLogEdit_`) must expand dynamically with window resizing (`QSizePolicy::Expanding`).
-  - Streamlined Onboarding Walkthrough: 3 minimalist slides only (`Vocabulary`, `Shortcuts`, `Permissions`). No redundant model selection slides, unboxed "100% On-Device" text badge, clean single-line labels, and zero cut-off text.
+  - Onboarding is three screens, each asking for one thing: make a typo (fixed by the real engine), turn Inline on beside a picture of the exact switch, and a checklist that ticks itself. No jargon, no engine figures, native window frame.
 
 ### 3. Default Engine & Toggle States
 - The following features must **always be enabled by default** on initial launch:

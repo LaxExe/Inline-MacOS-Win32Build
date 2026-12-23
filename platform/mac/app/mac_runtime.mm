@@ -45,7 +45,7 @@ public:
 
 class MacRuntime final : public PlatformRuntime {
 public:
-    MacRuntime() : context_([this]() { return engine_.charsSinceJump(); }), engine_(makePorts(), EngineOptions{/*strictCaret=*/true}) {}
+    MacRuntime() : context_([this]() { return engine_.charsSinceJump(); }, [this]() { engine_.notifyCaretJump(CaretJump::Focus); }), engine_(makePorts(), EngineOptions{/*strictCaret=*/true}) {}
     ~MacRuntime() override { stop(); }
 
     TypingEngine& engine() override { return engine_; }
@@ -58,7 +58,11 @@ public:
         context_.start();
         registerPassiveMonitors({[this]() { engine_.notifyCaretJump(CaretJump::Click); },
                                  [this]() { engine_.dismissGhost(); },
-                                 [this]() { engine_.notifyCaretJump(CaretJump::Focus); }});
+                                 [this]() {
+                                     context_.watchFrontmostApp();
+                                     engine_.notifyCaretJump(CaretJump::Focus);
+                                 }});
+        context_.watchFrontmostApp();
         engine_.notifyCaretJump(CaretJump::Focus);
         engine_.start();
         injector_.start();

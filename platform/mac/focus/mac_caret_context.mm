@@ -96,9 +96,62 @@ CaretProbe textBeforeCaret(AXUIElementRef el) {
 
 } // namespace
 
-MacCaretContext::MacCaretContext(std::function<uint32_t()> charsSinceJump) : charsSinceJump_(std::move(charsSinceJump)) {}
+MacCaretContext::MacCaretContext(std::function<uint32_t()> charsSinceJump, std::function<void()> focusMoved)
+    : charsSinceJump_(std::move(charsSinceJump)), focusMoved_(std::move(focusMoved)) {}
 
-MacCaretContext::~MacCaretContext() { stop(); }
+MacCaretContext::~MacCaretContext() {
+    stop();
+    if (lastFocus_) CFRelease(lastFocus_);
+}
+
+void MacCaretContext::watchFrontmostApp() {
+    if (auto old = static_cast<AXObserverRef>(observer_)) {
+        CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(old), kCFRunLoopCommonModes);
+        CFRelease(old);
+        observer_ = nullptr;
+    }
+    const pid_t pid = [[[NSWorkspace sharedWorkspace] frontmostApplication] processIdentifier];
+    if (pid <= 0 || pid == getpid()) return;
+    AXObserverRef observer = nullptr;
+    const auto callback = [](AXObserverRef, AXUIElementRef, CFStringRef, void* context) {
+        auto* self = static_cast<MacCaretContext*>(context);
+        {
+            std::lock_guard<std::mutex> lock(self->mutex_);
+            self->focusEvent_ = true;
+        }
+        self->cv_.notify_one();
+    };
+    if (AXObserverCreate(pid, callback, &observer) != kAXErrorSuccess) return;
+    CFHolder<AXUIElementRef> app(AXUIElementCreateApplication(pid));
+    AXUIElementSetMessagingTimeout(app.get(), kAxTimeoutSeconds);
+    AXObserverAddNotification(observer, app.get(), kAXFocusedUIElementChangedNotification, this);
+    CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), kCFRunLoopCommonModes);
+    observer_ = observer;
+}
+
+void MacCaretContext::rememberFocus(const void* element) {
+    if (element) CFRetain(element);
+    if (lastFocus_) CFRelease(lastFocus_);
+    lastFocus_ = element;
+}
+
+// Apps also announce "focus" for the highlighted row of a suggestion list while the user keeps typing.
+bool MacCaretContext::focusReallyMoved() {
+    @autoreleasepool {
+        const pid_t pid = [[[NSWorkspace sharedWorkspace] frontmostApplication] processIdentifier];
+        if (pid <= 0 || pid == getpid()) return false;
+        CFHolder<AXUIElementRef> app(AXUIElementCreateApplication(pid));
+        AXUIElementSetMessagingTimeout(app.get(), kAxTimeoutSeconds);
+        CFHolder<AXUIElementRef> now(static_cast<AXUIElementRef>(
+            copyAttribute(app.get(), kAXFocusedUIElementAttribute, AXUIElementGetTypeID())));
+        if (!now || (lastFocus_ && CFEqual(now.get(), lastFocus_))) return false;
+        CFHolder<CFStringRef> role(static_cast<CFStringRef>(copyAttribute(now.get(), kAXRoleAttribute, CFStringGetTypeID())));
+        const std::string name = narrow(role.get());
+        if (name == "AXRow" || name == "AXCell" || name == "AXMenuItem" || name == "AXStaticText" || name == "AXList") return false;
+        rememberFocus(now.get());
+        return true;
+    }
+}
 
 void MacCaretContext::start() {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -115,6 +168,11 @@ void MacCaretContext::stop() {
     }
     cv_.notify_all();
     if (thread_.joinable()) thread_.join();
+    if (auto old = static_cast<AXObserverRef>(observer_)) { // before this object can go away
+        CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(old), kCFRunLoopCommonModes);
+        CFRelease(old);
+        observer_ = nullptr;
+    }
 }
 
 void MacCaretContext::setOwnFieldInspector(std::function<bool(PlatformRuntime::OwnField&)> fn) {
@@ -161,6 +219,7 @@ CaretProbe MacCaretContext::look() {
         CFHolder<AXUIElementRef> focused(static_cast<AXUIElementRef>(
             copyAttribute(app.get(), kAXFocusedUIElementAttribute, AXUIElementGetTypeID())));
         if (!focused) return out;
+        rememberFocus(focused.get());
         AXUIElementSetMessagingTimeout(focused.get(), kAxTimeoutSeconds);
         return textBeforeCaret(focused.get());
     }
@@ -171,7 +230,15 @@ void MacCaretContext::workerMain() {
     uint64_t done = 0;
     std::unique_lock<std::mutex> lock(mutex_);
     while (running_) {
-        cv_.wait(lock, [&] { return !running_ || wanted_ != done; });
+        cv_.wait(lock, [&] { return !running_ || wanted_ != done || focusEvent_; });
+        if (focusEvent_ && wanted_ == done) {
+            focusEvent_ = false;
+            lock.unlock();
+            if (focusReallyMoved()) focusMoved_(); // asks for a fresh look through requestProbe()
+            lock.lock();
+            continue;
+        }
+        focusEvent_ = false; // the look below covers it
         for (const auto pause : {kSettle, kConfirm}) {
             const uint64_t id = wanted_;
             if (cv_.wait_for(lock, pause, [&] { return !running_ || wanted_ != id; })) break; // the caret moved again

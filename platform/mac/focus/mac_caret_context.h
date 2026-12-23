@@ -15,7 +15,7 @@
 // the engine leaves one word alone; this class never guesses.
 class MacCaretContext final : public ICaretContext {
 public:
-    explicit MacCaretContext(std::function<uint32_t()> charsSinceJump);
+    MacCaretContext(std::function<uint32_t()> charsSinceJump, std::function<void()> focusMoved);
     ~MacCaretContext() override;
     void start();
     void stop();
@@ -23,13 +23,23 @@ public:
     void requestProbe(uint64_t jumpId) override;
     CaretProbe probeResult(uint64_t jumpId) override;
 
+    // Main thread, on every app switch: listen for that app moving focus by itself (a page jumping to its next box, a
+    // dialog opening). There is no click or key to notice in that case.
+    void watchFrontmostApp();
+
     void setOwnFieldInspector(std::function<bool(PlatformRuntime::OwnField&)> fn);
 
 private:
     void workerMain();
     CaretProbe look();
+    bool focusReallyMoved();
+    void rememberFocus(const void* element); // AXUIElementRef
 
     const std::function<uint32_t()> charsSinceJump_;
+    const std::function<void()> focusMoved_;
+    void* observer_ = nullptr;    // AXObserverRef, main thread only
+    const void* lastFocus_ = nullptr; // AXUIElementRef, worker only
+    bool focusEvent_ = false;
     std::function<bool(PlatformRuntime::OwnField&)> ownField_;
 
     std::thread thread_;

@@ -8,9 +8,12 @@
 #include <QFile>
 #include <QLockFile>
 #include <QTimer>
+#include <chrono>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <thread>
 #ifdef _WIN32
 #include "platform/win/win_common.h"
 #endif
@@ -37,17 +40,46 @@ static bool loadInitialConfig(int& outPreviousOnboardingVersion) {
 // Two copies would both correct every word, so exactly one may run.
 static bool isOnlyInstance() {
 #ifdef _WIN32
-    static UniqueHandle mutex(CreateMutexW(nullptr, TRUE, L"Local\\InlineSingleInstance"));
-    return mutex.valid() && GetLastError() != ERROR_ALREADY_EXISTS;
+    static UniqueHandle mutex;
+    if (mutex.valid()) return true;
+    UniqueHandle attempt(CreateMutexW(nullptr, TRUE, L"Local\\InlineSingleInstance"));
+    if (!attempt.valid() || GetLastError() == ERROR_ALREADY_EXISTS) return false; // let go, so the next try is honest
+    mutex = std::move(attempt);
+    return true;
 #else
     static QLockFile lockFile(QDir::tempPath() + "/com.inline.mac.lock");
     lockFile.setStaleLockTime(0);
-    return lockFile.tryLock();
+    return lockFile.isLocked() || lockFile.tryLock(0);
 #endif
 }
 
+static bool hasArgument(int argc, char* argv[], const char* name) {
+    for (int i = 1; i < argc; ++i) if (std::strcmp(argv[i], name) == 0) return true;
+    return false;
+}
+
+// "Inline --uninstall [--delete-data]" removes the app without opening it, for scripts and managed computers.
+static int uninstallFromCommandLine(bool deleteData) {
+    std::string problem;
+    if (uninstallApplication(deleteData, problem)) return 0;
+    std::cerr << problem << std::endl;
+    return 1;
+}
+
 int main(int argc, char* argv[]) {
-    if (!isOnlyInstance()) {
+    bool alone = isOnlyInstance();
+    if (hasArgument(argc, argv, "--restarted")) { // the copy that started us is still closing
+        for (int i = 0; i < 100 && !alone; ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            alone = isOnlyInstance();
+        }
+    }
+    if (hasArgument(argc, argv, "--uninstall")) {
+        if (alone) return uninstallFromCommandLine(hasArgument(argc, argv, "--delete-data"));
+        std::cerr << "Quit Inline first, then run this again." << std::endl;
+        return 1;
+    }
+    if (!alone) {
         QFile trigger(MainTrayApp::showTriggerPath());
         if (trigger.open(QIODevice::WriteOnly)) trigger.write("1");
         std::cerr << "Inline is already running. Signaling active instance to show window." << std::endl;
@@ -72,12 +104,10 @@ int main(int argc, char* argv[]) {
 
     QTimer::singleShot(0, [&]() {
         if (!hasExistingConfig || !PermissionDialog::areAllPermissionsGranted()) {
-            trayApp.openWalkthrough();
-        } else if (previousOnboardingVersion < 2) {
-            PermissionDialog dlg(nullptr, PermissionDialog::kGhostTextSlide);
-            dlg.exec();
+            trayApp.openWalkthrough(hasExistingConfig); // setup ends with "Start typing", not with another window
+        } else if (!background) {
+            trayApp.openPreferences();
         }
-        if (!background || !hasExistingConfig) trayApp.openPreferences();
     });
 
     return app.exec();

@@ -663,6 +663,17 @@ TypingEngine::LastCorrection TypingEngine::lastCorrection() {
     return {undoSM_.getLastOriginal(), undoSM_.getLastCorrected(), undoSM_.isEligibleForUndo()};
 }
 
+std::wstring TypingEngine::previewCorrection(const std::wstring& word, const std::wstring& previousWord) {
+    std::shared_ptr<const EngineConfig> cfg;
+    {
+        std::lock_guard<std::mutex> lock(configMutex_);
+        cfg = publishedConfig_;
+    }
+    std::unique_lock<std::shared_mutex> lock(dictMutex_); // lookups share scratch space with the input thread
+    const auto r = correctWord(word, dict_, *cfg, false, previousWord, L' ');
+    return r.didCorrect && r.corrected != word ? r.corrected : std::wstring();
+}
+
 std::vector<TypingEngine::RecentCorrection> TypingEngine::recentCorrections() {
     std::lock_guard<std::mutex> lock(stateMutex_);
     return {recent_.begin(), recent_.end()};

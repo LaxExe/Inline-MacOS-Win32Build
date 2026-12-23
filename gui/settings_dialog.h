@@ -154,6 +154,8 @@ public:
 
 signals:
     void configChanged();
+    void deleteDataRequested();                  // already confirmed by the user
+    void uninstallRequested(bool alsoDeleteData); // already confirmed by the user
 
 public slots:
     void appendLog(const QString& msg);
@@ -175,6 +177,8 @@ private slots:
     void onAddShortcutClicked();
     void onExportSettings();
     void onImportSettings();
+    void onDeleteDataClicked();
+    void onUninstallClicked();
 
 private:
     enum class BadgeTone { Success, Info, Danger, Neutral };

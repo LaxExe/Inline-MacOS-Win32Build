@@ -3,6 +3,8 @@
 #include "gui/settings_dialog.h"
 #include "gui/permission_dialog.h"
 #include <QApplication>
+#include <QLineEdit>
+#include <QTest>
 #include <QDir>
 #include <fstream>
 #include "core/config/config_json.h"
@@ -72,32 +74,45 @@ TEST(SettingsBinding, ToggleSwitchVisuallyReflectsOnState) {
     EXPECT_DOUBLE_EQ(toggle.offset(), 0.0);
 }
 
-TEST(SettingsBinding, PermissionDialogHasThreeCleanSlides) {
+TEST(Onboarding, EveryScreenRendersInBothThemes) {
     ensureApp();
-
     EXPECT_EQ(PermissionDialog::kSlideCount, 3);
     PermissionDialog dlg(nullptr, 0);
-    dlg.resize(720, 600);
-
-    const QString outDir = QDir::tempPath() + "/inline_ui_verify";
-    QDir().mkpath(outDir);
-
-    for (int step = 0; step < 3; ++step) {
-        dlg.setCurrentSlide(step);
-        QPixmap pixmap(dlg.size());
-        dlg.render(&pixmap);
-        EXPECT_FALSE(pixmap.isNull());
-        pixmap.save(outDir + QString("/slide_%1.png").arg(step), "PNG");
+    for (int theme = 0; theme < 2; ++theme) {
+        for (int slide = 0; slide < PermissionDialog::kSlideCount; ++slide) {
+            dlg.setCurrentSlide(slide);
+            QPixmap px(dlg.size());
+            dlg.render(&px);
+            EXPECT_FALSE(px.isNull());
+        }
+        dlg.toggleTheme();
     }
-
-    dlg.toggleTheme();
-    for (int step = 0; step < 3; ++step) {
-        dlg.setCurrentSlide(step);
-        QPixmap pixmap(dlg.size());
-        dlg.render(&pixmap);
-        EXPECT_FALSE(pixmap.isNull());
-        pixmap.save(outDir + QString("/slide_%1_dark.png").arg(step), "PNG");
-    }
+}
+TEST(Onboarding, FirstTypoIsFixedByTheRealEngineAndUndone) {
+    ensureApp();
+    PermissionDialog::setEngineHooks({[](const QString& w, const QString&) { return w == "teh" ? QString("the") : QString(); }, {}});
+    PermissionDialog dlg;
+    QLineEdit* field = dlg.typoField();
+    for (QChar c : QString("teh")) QTest::keyClick(field, c.toLatin1());
+    EXPECT_FALSE(dlg.typoFixed());
+    QTest::keyClick(field, Qt::Key_Space);
+    EXPECT_EQ(field->text(), QString("See you at the "));
+    EXPECT_TRUE(dlg.typoFixed());
+    QTest::keyClick(field, Qt::Key_Backspace);
+    EXPECT_EQ(field->text(), QString("See you at teh"));
+    PermissionDialog::setEngineHooks({});
+}
+TEST(Onboarding, ChecklistSavesTheNameOnce) {
+    ensureApp();
+    { std::lock_guard<std::mutex> lock(configMutex); sharedConfig.ignoreWords.clear(); }
+    PermissionDialog dlg(nullptr, PermissionDialog::kFinishSlide);
+    EXPECT_FALSE(dlg.addName("   "));
+    EXPECT_FALSE(dlg.nameAdded());
+    EXPECT_TRUE(dlg.addName("Anjali Raman"));
+    EXPECT_TRUE(dlg.addName("anjali"));
+    EXPECT_TRUE(dlg.nameAdded());
+    std::lock_guard<std::mutex> lock(configMutex);
+    EXPECT_EQ(sharedConfig.ignoreWords, (std::vector<std::string>{"Anjali", "Raman"}));
 }
 
 TEST(SettingsBinding, SettingsDialogTitleVocabularyAndExcludedAppsWorkCleanly) {

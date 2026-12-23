@@ -9,6 +9,7 @@ public:
     static PrivacyLogger& instance();
 
     void init(const std::string& appName);
+    void close(); // stop logging and release the files, so they can be deleted
     void logEvent(const std::string& eventType, int64_t elapsedNs, int errorCode = 0);
     void logDiagnosticText(const std::string& text);
     void setDiagnosticMode(bool enabled);
