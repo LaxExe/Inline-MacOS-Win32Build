@@ -229,7 +229,7 @@ static std::string gFrontBundleId;
 static std::string gFrontAppName;
 static id gGlobalMouseMonitor = nil;
 static id gLocalMouseMonitor = nil;
-static std::function<void()> gCaretResetCallback = nullptr;
+static PassiveMonitorCallbacks gMonitorCallbacks;
 
 static std::string toLowerAscii(std::string s) {
     std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) {
@@ -252,35 +252,44 @@ static void updateFrontmostAppInfo(NSRunningApplication *app) {
     }
 }
 
-void registerPassiveCaretResetMonitors(std::function<void()> onReset) {
-    gCaretResetCallback = std::move(onReset);
+static void dispatchMouseEvent(NSEvent* ev) {
+    const auto& cb = ev.type == NSEventTypeScrollWheel ? gMonitorCallbacks.onScroll : gMonitorCallbacks.onMouseButton;
+    if (cb) cb();
+}
+
+void registerPassiveMonitors(PassiveMonitorCallbacks callbacks) {
+    gMonitorCallbacks = std::move(callbacks);
     updateFrontmostAppInfo([[NSWorkspace sharedWorkspace] frontmostApplication]);
 
     if (!gGlobalMouseMonitor) {
-        NSEventMask mask = NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown | NSEventMaskOtherMouseDown | NSEventMaskScrollWheel;
-        gGlobalMouseMonitor = [NSEvent addGlobalMonitorForEventsMatchingMask:mask handler:^(NSEvent * _Nonnull) {
-            if (gCaretResetCallback) gCaretResetCallback();
+        const NSEventMask mask = NSEventMaskLeftMouseDown | NSEventMaskLeftMouseUp | NSEventMaskRightMouseDown |
+                                 NSEventMaskOtherMouseDown | NSEventMaskScrollWheel;
+        gGlobalMouseMonitor = [NSEvent addGlobalMonitorForEventsMatchingMask:mask handler:^(NSEvent * _Nonnull ev) {
+            dispatchMouseEvent(ev);
         }];
         gLocalMouseMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:mask handler:^NSEvent * _Nullable(NSEvent * _Nonnull ev) {
-            if (gCaretResetCallback) gCaretResetCallback();
+            dispatchMouseEvent(ev);
             return ev;
         }];
     }
 
+    static bool observing = false; // the blocks read gMonitorCallbacks, so one registration serves every call
+    if (observing) return;
+    observing = true;
     [[[NSWorkspace sharedWorkspace] notificationCenter] addObserverForName:NSWorkspaceDidActivateApplicationNotification
                                                                     object:nil
                                                                      queue:[NSOperationQueue mainQueue]
                                                                 usingBlock:^(NSNotification * _Nonnull note) {
         NSRunningApplication *app = note.userInfo[NSWorkspaceApplicationKey];
         updateFrontmostAppInfo(app);
-        if (gCaretResetCallback) gCaretResetCallback();
+        if (gMonitorCallbacks.onAppSwitch) gMonitorCallbacks.onAppSwitch();
     }];
 
     [[[NSWorkspace sharedWorkspace] notificationCenter] addObserverForName:NSWorkspaceActiveSpaceDidChangeNotification
                                                                     object:nil
                                                                      queue:[NSOperationQueue mainQueue]
                                                                 usingBlock:^(NSNotification * _Nonnull) {
-        if (gCaretResetCallback) gCaretResetCallback();
+        if (gMonitorCallbacks.onAppSwitch) gMonitorCallbacks.onAppSwitch();
     }];
 }
 

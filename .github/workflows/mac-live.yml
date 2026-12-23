@@ -1,0 +1,28 @@
+name: macOS
+
+on:
+  push:
+    branches: [windows-native]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  mac:
+    name: Unit tests and live typing
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: recursive }
+      - run: brew install qt ninja
+      - name: Configure
+        run: cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=$(brew --prefix qt)
+      - name: Build
+        run: cmake --build build
+      - name: Unit, fuzz, parity and UI tests
+        run: QT_QPA_PLATFORM=offscreen ctest --test-dir build --output-on-failure -j 4 --timeout 180
+      - name: Real event tap against real windows
+        if: success() || failure()
+        run: cd build && ./tests/live_typing

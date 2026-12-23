@@ -1,0 +1,331 @@
+// End to end on macOS: a separate process owns real text fields, key events enter at the HID level, and the complete
+// Inline runtime (event tap, Accessibility, engine, injector) runs exactly as it does in the app.
+#include <gtest/gtest.h>
+#include "platform/mac/permissions.h"
+#include "platform/platform_runtime.h"
+#include "tests/unit/engine_harness.h"
+#import <Carbon/Carbon.h>
+#import <Cocoa/Cocoa.h>
+#include <cstdio>
+#include <fstream>
+#include <iostream>
+#include <map>
+#include <thread>
+#include <unistd.h>
+
+enum Field { kTextField = 0, kTextView = 1, kSecretBox = 2 };
+
+// ----- target process: obeys "focus N", "set N text", "caret N pos", "get N" on stdin --------------------------------
+
+@interface Target : NSObject <NSApplicationDelegate>
+@property NSWindow* window;
+@property NSArray<NSView*>* boxes;
+@end
+@implementation Target
+- (void)applicationDidFinishLaunching:(NSNotification*)note {
+    (void)note;
+    self.window = [[NSWindow alloc] initWithContentRect:NSMakeRect(200, 200, 700, 420)
+                                              styleMask:NSWindowStyleMaskTitled
+                                                backing:NSBackingStoreBuffered
+                                                  defer:NO];
+    NSTextField* field = [[NSTextField alloc] initWithFrame:NSMakeRect(10, 370, 680, 26)];
+    NSTextView* view = [[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, 660, 260)];
+    view.automaticSpellingCorrectionEnabled = NO;
+    view.automaticTextReplacementEnabled = NO;
+    view.automaticQuoteSubstitutionEnabled = NO;
+    view.automaticDashSubstitutionEnabled = NO;
+    NSScrollView* scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(10, 90, 680, 260)];
+    scroll.documentView = view;
+    NSSecureTextField* secret = [[NSSecureTextField alloc] initWithFrame:NSMakeRect(10, 40, 680, 26)];
+    for (NSView* v in @[field, scroll, secret]) [self.window.contentView addSubview:v];
+    self.boxes = @[field, view, secret];
+    [self.window makeKeyAndOrderFront:nil];
+    [NSApp activateIgnoringOtherApps:YES];
+    std::thread([self] {
+        char line[8192];
+        while (std::fgets(line, sizeof(line), stdin)) {
+            NSString* cmd = [[NSString stringWithUTF8String:line] stringByTrimmingCharactersInSet:NSCharacterSet.newlineCharacterSet];
+            dispatch_sync(dispatch_get_main_queue(), ^{ [self run:cmd]; });
+        }
+        _exit(0);
+    }).detach();
+}
+- (void)run:(NSString*)cmd {
+    NSArray<NSString*>* parts = [cmd componentsSeparatedByString:@"|"];
+    NSView* box = self.boxes[(NSUInteger)[parts[1] intValue]];
+    const BOOL isView = [box isKindOfClass:NSTextView.class];
+    NSString* arg = parts.count > 2 ? parts[2] : @"";
+    NSString* reply = @"ok";
+    if ([parts[0] isEqualToString:@"focus"]) {
+        [NSApp activateIgnoringOtherApps:YES];
+        [self.window makeFirstResponder:box];
+        NSText* editor = isView ? (NSText*)box : [(NSTextField*)box currentEditor];
+        editor.selectedRange = NSMakeRange(editor.string.length, 0);
+    } else if ([parts[0] isEqualToString:@"set"]) {
+        if (isView) ((NSTextView*)box).string = arg;
+        else ((NSTextField*)box).stringValue = arg;
+    } else if ([parts[0] isEqualToString:@"caret"]) {
+        NSText* editor = isView ? (NSText*)box : [(NSTextField*)box currentEditor];
+        editor.selectedRange = NSMakeRange((NSUInteger)arg.intValue, 0);
+    } else if ([parts[0] isEqualToString:@"get"]) {
+        reply = isView ? ((NSTextView*)box).string : ((NSTextField*)box).stringValue;
+        reply = [reply stringByReplacingOccurrencesOfString:@"\n" withString:@"\\n"];
+    }
+    std::printf("%s\n", reply.UTF8String);
+    std::fflush(stdout);
+}
+@end
+
+static int runTarget() {
+    [NSUserDefaults.standardUserDefaults registerDefaults:@{
+        @"NSAutomaticSpellingCorrectionEnabled": @NO, @"NSAutomaticCapitalizationEnabled": @NO,
+        @"NSAutomaticPeriodSubstitutionEnabled": @NO, @"NSAutomaticInlinePredictionEnabled": @NO,
+        @"NSAutomaticTextCompletionEnabled": @NO}];
+    NSApplication* app = NSApplication.sharedApplication;
+    app.activationPolicy = NSApplicationActivationPolicyRegular;
+    static Target* target = [Target new];
+    app.delegate = target;
+    [app run];
+    return 0;
+}
+
+// ----- test process -----------------------------------------------------------------------------------------------
+
+namespace {
+
+struct Live : ::testing::Test {
+    static inline std::unique_ptr<PlatformRuntime> rt;
+    static inline FILE* toTarget = nullptr;
+    static inline FILE* fromTarget = nullptr;
+    static inline NSTask* task = nil;
+    static inline int delayMs = 6;
+
+    static void SetUpTestSuite() {
+        if (rt) return;
+        ASSERT_TRUE(AXIsProcessTrusted()) << "this process needs Accessibility permission";
+        NSPipe *in = [NSPipe pipe], *out = [NSPipe pipe];
+        task = [NSTask new];
+        task.executableURL = [NSURL fileURLWithPath:NSProcessInfo.processInfo.arguments[0]];
+        task.arguments = @[@"--target"];
+        task.standardInput = in;
+        task.standardOutput = out;
+        ASSERT_TRUE([task launchAndReturnError:nil]);
+        toTarget = fdopen(dup(in.fileHandleForWriting.fileDescriptor), "w");
+        fromTarget = fdopen(dup(out.fileHandleForReading.fileDescriptor), "r");
+        usleep(1500000);
+        rt = PlatformRuntime::create();
+        ASSERT_TRUE(rt->engine().loadDictionaries("dictionaries/frequency_dictionary_en_82_765.txt",
+                                                  "dictionaries/frequency_bigramdictionary_en_243_342.txt"));
+        dispatch_sync(dispatch_get_main_queue(), ^{ rt->start(); });
+        usleep(500000);
+        ASSERT_TRUE(isLiveEventTapAttached()) << "event tap was refused";
+    }
+    void SetUp() override {
+        if (!rt) GTEST_SKIP();
+        delayMs = 6;
+        rt->engine().setConfig(AppConfig{});
+        for (int f : {kTextField, kTextView, kSecretBox}) ask("set|" + std::to_string(f) + "|");
+        rt->engine().requestClear();
+    }
+    static std::string ask(const std::string& cmd) {
+        std::fprintf(toTarget, "%s\n", cmd.c_str());
+        std::fflush(toTarget);
+        char line[16384] = {};
+        if (!std::fgets(line, sizeof(line), fromTarget)) return "<target gone>";
+        std::string s = line;
+        while (!s.empty() && s.back() == '\n') s.pop_back();
+        return s;
+    }
+    static void focus(int f) {
+        ask("focus|" + std::to_string(f));
+        usleep(120000);
+        rt->engine().notifyCaretJump(CaretJump::Focus);
+        usleep(160000);
+    }
+    static std::string textOf(int f) {
+        std::string last;
+        for (int stable = 0, i = 0; stable < 4 && i < 150; ++i) {
+            usleep(20000);
+            const std::string now = ask("get|" + std::to_string(f));
+            stable = now == last ? stable + 1 : 0;
+            last = now;
+        }
+        return last;
+    }
+
+    static void key(CGKeyCode code, CGEventFlags flags = 0) {
+        for (bool down : {true, false}) {
+            CGEventRef e = CGEventCreateKeyboardEvent(nullptr, code, down);
+            CGEventSetFlags(e, flags);
+            CGEventPost(kCGHIDEventTap, e);
+            CFRelease(e);
+        }
+        usleep(static_cast<useconds_t>(delayMs * 1000));
+    }
+    static void type(const std::string& s) {
+        static const std::map<char, std::pair<CGKeyCode, bool>> kKeys = [] {
+            std::map<char, std::pair<CGKeyCode, bool>> m;
+            const CGKeyCode letters[] = {kVK_ANSI_A, kVK_ANSI_B, kVK_ANSI_C, kVK_ANSI_D, kVK_ANSI_E, kVK_ANSI_F, kVK_ANSI_G,
+                kVK_ANSI_H, kVK_ANSI_I, kVK_ANSI_J, kVK_ANSI_K, kVK_ANSI_L, kVK_ANSI_M, kVK_ANSI_N, kVK_ANSI_O, kVK_ANSI_P,
+                kVK_ANSI_Q, kVK_ANSI_R, kVK_ANSI_S, kVK_ANSI_T, kVK_ANSI_U, kVK_ANSI_V, kVK_ANSI_W, kVK_ANSI_X, kVK_ANSI_Y, kVK_ANSI_Z};
+            for (int i = 0; i < 26; ++i) {
+                m[static_cast<char>('a' + i)] = {letters[i], false};
+                m[static_cast<char>('A' + i)] = {letters[i], true};
+            }
+            m[' '] = {kVK_Space, false}; m['.'] = {kVK_ANSI_Period, false}; m[','] = {kVK_ANSI_Comma, false};
+            m['?'] = {kVK_ANSI_Slash, true}; m['!'] = {kVK_ANSI_1, true}; m['\b'] = {kVK_Delete, false}; m['\n'] = {kVK_Return, false};
+            return m;
+        }();
+        for (char c : s) {
+            const auto [code, shift] = kKeys.at(c);
+            key(code, shift ? kCGEventFlagMaskShift : static_cast<CGEventFlags>(0));
+        }
+    }
+};
+
+struct Rng {
+    uint64_t s;
+    uint64_t next() { s ^= s << 13; s ^= s >> 7; s ^= s << 17; return s; }
+    size_t below(size_t n) { return static_cast<size_t>(next() % n); }
+};
+
+} // namespace
+
+TEST_F(Live, CorrectsInFieldsAndTextViews) {
+    for (int f : {kTextField, kTextView}) {
+        focus(f);
+        type("I saw teh cat and recieved it. ");
+        EXPECT_EQ(textOf(f), "I saw the cat and received it. ") << f;
+    }
+}
+TEST_F(Live, BackspaceUndoes) {
+    focus(kTextView);
+    type("I saw teh ");
+    EXPECT_EQ(textOf(kTextView), "I saw the ");
+    type("\b");
+    EXPECT_EQ(textOf(kTextView), "I saw teh");
+}
+TEST_F(Live, EnterNeverCorrects) {
+    focus(kTextView);
+    type("I saw teh\nand teh ");
+    EXPECT_EQ(textOf(kTextView), "I saw teh\\nAnd the ");
+}
+TEST_F(Live, PasswordsAreNeverTouched) {
+    focus(kSecretBox);
+    type("teh recieve ");
+    EXPECT_EQ(textOf(kSecretBox), "teh recieve ");
+    EXPECT_TRUE(rt->engine().trackedTextForTest().empty());
+}
+TEST_F(Live, FinishingAWordAfterMovingTheCaretNeverDamagesIt) {
+    for (const char* w : {"world", "tomorrow", "interesting", "receive", "meeting", "people", "question", "different"}) {
+        const std::string word = w;
+        const size_t cut = word.size() / 2;
+        ask("set|1|my " + word.substr(0, cut));
+        focus(kTextView);
+        type(word.substr(cut) + " ");
+        EXPECT_EQ(textOf(kTextView), "my " + word + " ");
+    }
+}
+TEST_F(Live, BackspacingIntoAnEarlierWordContinuesIt) {
+    focus(kTextView);
+    type("hello wo \brld ");
+    EXPECT_EQ(textOf(kTextView), "Hello world ");
+}
+TEST_F(Live, ArrowKeysIntoAWordNeverDamageIt) {
+    focus(kTextView);
+    type("see tomow");
+    key(kVK_LeftArrow, kCGEventFlagMaskSecondaryFn | kCGEventFlagMaskNumericPad);
+    usleep(200000);
+    type("rro");
+    key(kVK_End, kCGEventFlagMaskSecondaryFn);
+    ask("caret|1|12");
+    rt->engine().notifyCaretJump(CaretJump::Click);
+    usleep(200000);
+    type(" teh ");
+    EXPECT_EQ(textOf(kTextView), "See tomorrow the ");
+}
+TEST_F(Live, FirstWordAfterAClickIsStillCorrected) {
+    ask("set|1|I saw ");
+    focus(kTextView);
+    type("teh ");
+    EXPECT_EQ(textOf(kTextView), "I saw the ");
+}
+TEST_F(Live, ClickingMidSentenceDoesNotCapitalize) {
+    ask("set|1|I saw  cat");
+    focus(kTextView);
+    ask("caret|1|6");
+    rt->engine().notifyCaretJump(CaretJump::Click);
+    usleep(200000);
+    type("all ");
+    EXPECT_EQ(textOf(kTextView), "I saw all  cat");
+}
+TEST_F(Live, OptionBackspaceDeletesTheWordAndStaysInStep) {
+    focus(kTextView);
+    type("hello tomo");
+    key(kVK_Delete, kCGEventFlagMaskAlternate);
+    usleep(200000);
+    type("teh ");
+    EXPECT_EQ(textOf(kTextView), "Hello the ");
+}
+TEST_F(Live, ScrollingDoesNotForgetTheWord) {
+    focus(kTextView);
+    type("I saw te");
+    CGEventRef scroll = CGEventCreateScrollWheelEvent(nullptr, kCGScrollEventUnitLine, 1, -1);
+    CGEventPost(kCGHIDEventTap, scroll);
+    CFRelease(scroll);
+    usleep(150000);
+    type("h ");
+    EXPECT_EQ(textOf(kTextView), "I saw the ");
+}
+TEST_F(Live, NamesAndModernWordsAreLeftAlone) {
+    focus(kTextView);
+    type("so anjali took a selfie in the usa ");
+    EXPECT_EQ(textOf(kTextView), "So anjali took a selfie in the usa ");
+}
+TEST_F(Live, SoakMatchesTheSimulatorExactly) {
+    static Harness sim;
+    const std::vector<std::string> words = {"teh", "recieve", "hello", "world", "definately", "because", "becuase", "tommorow",
+        "meeting", "with", "alot", "people", "peopel", "their", "thier", "question", "monday", "NASA", "dont", "wierd", "adress", "the"};
+    for (int round = 0; round < 3; ++round) {
+        Rng r{0xABCDEF1234567ULL * static_cast<uint64_t>(round + 1)};
+        std::string script;
+        for (int i = 0; i < 60; ++i) {
+            script += words[r.below(words.size())];
+            switch (r.below(10)) {
+                case 0: script += ". "; break;
+                case 1: script += "? "; break;
+                case 2: script += " \b "; break;
+                case 3: script += " \b\b\bxyz "; break;
+                default: script += " "; break;
+            }
+        }
+        sim.docs.assign(1, FakeDoc{});
+        sim.engine.requestClear();
+        sim.focus(0);
+        sim.type(std::wstring(script.begin(), script.end()));
+        ask("set|1|");
+        rt->engine().requestClear();
+        focus(kTextView);
+        type(script);
+        EXPECT_EQ(textOf(kTextView), std::string(sim.text().begin(), sim.text().end())) << "round " << round;
+    }
+}
+
+int main(int argc, char** argv) {
+    if (argc > 1 && std::string(argv[1]) == "--target") return runTarget();
+    if (!std::getenv("CI")) {
+        std::cerr << "live_typing takes over the keyboard and types into the front window. It only runs in CI.\n";
+        return 0;
+    }
+    ::testing::InitGoogleTest(&argc, argv);
+    [NSApplication sharedApplication].activationPolicy = NSApplicationActivationPolicyAccessory;
+    std::thread([] {
+        usleep(300000);
+        const int rc = RUN_ALL_TESTS();
+        [Live::task terminate];
+        std::fflush(nullptr);
+        _exit(rc);
+    }).detach();
+    [NSApp run]; // app-switch notifications arrive on the main run loop, as in the real app
+    return 0;
+}

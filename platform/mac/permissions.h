@@ -26,7 +26,12 @@ void disableAppNap();
 bool isSystemInDarkMode();
 void registerAppearanceNotifications(std::function<void()> callback);
 void registerAppReopenCallback(std::function<void()> callback);
-void registerPassiveCaretResetMonitors(std::function<void()> onReset);
+struct PassiveMonitorCallbacks {
+    std::function<void()> onMouseButton; // press or release: the caret may be anywhere now
+    std::function<void()> onScroll;      // moves the page, not the caret
+    std::function<void()> onAppSwitch;
+};
+void registerPassiveMonitors(PassiveMonitorCallbacks callbacks);
 bool isFrontmostAppExcluded(const std::vector<std::string>& disabledApps);
 void updateNativeStatusBarIcon(bool active, int themeOverride = 0);
 std::string getSelectedTextFromFrontmostApp();

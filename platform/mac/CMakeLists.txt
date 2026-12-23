@@ -17,6 +17,7 @@ add_library(mac_platform_lib STATIC
     hook/mac_keyboard_hook.mm
     caret/secure_field_classifier.cpp
     caret/mac_caret_tracker.mm
+    focus/mac_caret_context.mm
     ghost/ghost_overlay.mm
     power/power_monitor.mm
     predict/predictor_client.mm

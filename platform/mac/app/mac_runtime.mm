@@ -1,5 +1,6 @@
 #include "platform/platform_runtime.h"
 #include "platform/mac/caret/mac_caret_tracker.h"
+#include "platform/mac/focus/mac_caret_context.h"
 #include "platform/mac/ghost/ghost_overlay.h"
 #include "platform/mac/hook/mac_keyboard_hook.h"
 #include "platform/mac/hotkey/global_hotkey.h"
@@ -68,7 +69,10 @@ KeyEvent translate(const RawKeyEvent& raw) {
               ((raw.flags & kCGEventFlagMaskAlternate) ? Mod::Option : 0u) |
               ((raw.flags & kCGEventFlagMaskCommand) ? Mod::Cmd : 0u);
     ev.isAutorepeat = raw.isAutorepeat;
-    ev.isShortcut = (ev.mods & (Mod::Cmd | Mod::Control)) != 0;
+    ev.isShortcut = (ev.mods & (Mod::Cmd | Mod::Control)) != 0 ||
+                    ((ev.mods & Mod::Option) != 0 && ev.key == KeyCode::Backspace); // deletes a whole word
+    // Option types symbols and starts accents ("Option+E, E" is one letter), which the table above cannot know.
+    ev.isUntracked = !ev.isShortcut && (ev.mods & Mod::Option) != 0 && ev.ch != L'\0';
     return ev;
 }
 
@@ -103,7 +107,7 @@ public:
 
 class MacRuntime final : public PlatformRuntime {
 public:
-    MacRuntime() : engine_(makePorts(), EngineOptions{/*strictCaret=*/false}) {}
+    MacRuntime() : context_([this]() { return engine_.charsSinceJump(); }), engine_(makePorts(), EngineOptions{/*strictCaret=*/true}) {}
     ~MacRuntime() override { stop(); }
 
     TypingEngine& engine() override { return engine_; }
@@ -112,7 +116,11 @@ public:
         started_ = true;
         registerAppearanceNotifications([this]() { if (onAppearanceChanged) onAppearanceChanged(); });
         registerAppReopenCallback([this]() { if (onReopenRequested) onReopenRequested(); });
-        registerPassiveCaretResetMonitors([this]() { engine_.notifyCaretJump(CaretJump::Click); });
+        context_.start();
+        registerPassiveMonitors({[this]() { engine_.notifyCaretJump(CaretJump::Click); },
+                                 [this]() { engine_.dismissGhost(); },
+                                 [this]() { engine_.notifyCaretJump(CaretJump::Focus); }});
+        engine_.notifyCaretJump(CaretJump::Focus);
         engine_.start();
         injector_.start();
         hook_.setKeyFilterCallback([this](const RawKeyEvent& raw, bool active) {
@@ -123,9 +131,11 @@ public:
     void stop() override {
         if (!started_) return;
         started_ = false;
-        engine_.stop();
+        registerPassiveMonitors({});
         hook_.stop();
+        engine_.stop();
         injector_.stop();
+        context_.stop();
         predictor_.client.shutdownHelper();
     }
     bool hookRunning() const override { return hook_.isRunning(); }
@@ -142,6 +152,7 @@ public:
     void unregisterHotkey(uint32_t id) override { GlobalHotkeyManager::instance().unregisterHotkey(id); }
     std::string selectedText() override { return getSelectedTextFromFrontmostApp(); }
     bool replaceSelection(const std::string& text) override { return replaceSelectedTextInFrontmostApp(text); }
+    void setOwnFieldInspector(std::function<bool(OwnField&)> fn) override { context_.setOwnFieldInspector(std::move(fn)); }
     PredictorInfo predictorInfo() override {
         const auto& c = predictor_.client;
         return {c.isModelAvailable(), c.isHelperRunning(), c.isCircuitTripped(), PowerMonitor::isLowPowerModeEnabled(),
@@ -154,6 +165,7 @@ private:
         EnginePorts p;
         p.injector = &injector_;
         p.guard = &guard_;
+        p.caretContext = &context_;
         p.caretTracker = &caret_;
         p.overlay = &overlay_;
         p.predictor = &predictor_;
@@ -165,6 +177,7 @@ private:
     bool started_ = false;
     MacInjector injector_;
     MacFocusGuard guard_;
+    MacCaretContext context_;
     MacCaretTracker caret_;
     MacGhostOverlay overlay_;
     MacPhrasePredictor predictor_;
