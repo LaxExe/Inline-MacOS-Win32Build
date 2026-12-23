@@ -22,20 +22,20 @@ std::vector<INPUT> buildInputBatch(const InjectionOp& op, HeldShift shift, const
     if (shift.left) batch.push_back(keyInput(VK_LSHIFT, 0x2A, KEYEVENTF_KEYUP));
     if (shift.right) batch.push_back(keyInput(VK_RSHIFT, 0x36, KEYEVENTF_KEYUP | KEYEVENTF_EXTENDEDKEY));
 
-    for (int i = 0; i < backspaces; ++i) {
-        batch.push_back(keyInput(VK_BACK, 0x0E, 0));
-        batch.push_back(keyInput(VK_BACK, 0x0E, KEYEVENTF_KEYUP));
-    }
-    for (wchar_t unit : text) {
-        batch.push_back(keyInput(0, static_cast<WORD>(unit), KEYEVENTF_UNICODE));
-        batch.push_back(keyInput(0, static_cast<WORD>(unit), KEYEVENTF_UNICODE | KEYEVENTF_KEYUP));
-    }
+    // Every press first, every release afterwards. The app redraws whenever it catches up, so the fewer events stand
+    // between the first deletion and the finished word, the less of the edit anyone can see. Repeated presses without
+    // a release are what a held key looks like, so apps already cope with them.
+    for (int i = 0; i < backspaces; ++i) batch.push_back(keyInput(VK_BACK, 0x0E, 0));
+    for (wchar_t unit : text) batch.push_back(keyInput(0, static_cast<WORD>(unit), KEYEVENTF_UNICODE));
 
     if (shift.left) batch.push_back(keyInput(VK_LSHIFT, 0x2A, 0));
     if (shift.right) batch.push_back(keyInput(VK_RSHIFT, 0x36, KEYEVENTF_EXTENDEDKEY));
 
     // Key-down only: the user is still holding this key, and their own release completes it.
     if (replay) batch.push_back(keyInput(trigger.vk, trigger.scan, trigger.extended ? KEYEVENTF_EXTENDEDKEY : 0));
+
+    if (backspaces > 0) batch.push_back(keyInput(VK_BACK, 0x0E, KEYEVENTF_KEYUP));
+    for (wchar_t unit : text) batch.push_back(keyInput(0, static_cast<WORD>(unit), KEYEVENTF_UNICODE | KEYEVENTF_KEYUP));
     return batch;
 }
 

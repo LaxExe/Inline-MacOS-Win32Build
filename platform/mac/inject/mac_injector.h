@@ -2,6 +2,7 @@
 
 #include "core/interfaces/IInjector.h"
 #include <deque>
+#include <functional>
 #include <mutex>
 #include <condition_variable>
 #include <thread>
@@ -21,12 +22,18 @@ public:
     void setValidToken(InjectionOp::Source source, int token) override;
     void clearQueue() override;
 
-    void postTaggedKeyEvent(CGKeyCode key, bool keyDown);
-    void postTaggedUnicodeEvent(wchar_t ch);
-    void postTaggedUnicodeString(const std::wstring& text);
-    void postBackspaces(int count);
+    // One edit, ordered so that as little as possible stands between the first deletion and the finished word.
+    // False if nothing could be sent.
+    bool postEdit(int backspaces, const std::wstring& text);
+
+    // Tests only: receives every event instead of the front app.
+    void setEventSinkForTest(std::function<void(CGEventRef)> sink) { sink_ = std::move(sink); }
 
 private:
+    void post(CGEventRef e);
+    void postText(const std::wstring& text);
+    std::function<void(CGEventRef)> sink_;
+
     std::atomic<bool> running_{false};
     std::thread injectorThread_;
 

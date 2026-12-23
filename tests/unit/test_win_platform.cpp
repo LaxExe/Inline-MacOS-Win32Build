@@ -23,23 +23,41 @@ TEST(InputBatch, EveryEventCarriesOurTag) {
         EXPECT_EQ(in.ki.dwExtraInfo, kInlineInputTag);
     }
 }
-TEST(InputBatch, EndsByPressingTheRealKeyWithoutReleasingIt) {
+namespace {
+bool isUp(const INPUT& in) { return (in.ki.dwFlags & KEYEVENTF_KEYUP) != 0; }
+}
+TEST(InputBatch, TheFixedWordIsCompleteBeforeAnyKeyIsReleased) {
     const auto b = buildInputBatch(replaceOp(2, L"he ", true), {}, kSpace);
-    ASSERT_EQ(b.size(), 2u * 2 + 2u * 2 + 1);
-    EXPECT_EQ(b.back().ki.wVk, VK_SPACE);
-    EXPECT_EQ(b.back().ki.dwFlags, 0u);
+    ASSERT_EQ(b.size(), 2u + 2u + 1u + 1u + 2u); // deletions, letters, the real key, then the releases
+    for (size_t i = 0; i < b.size(); ++i) EXPECT_EQ(isUp(b[i]), i >= 5) << i;
+    EXPECT_EQ(b[0].ki.wVk, VK_BACK);
+    EXPECT_EQ(b[1].ki.wVk, VK_BACK);
+    EXPECT_EQ(b[2].ki.wScan, L'h');
+    EXPECT_EQ(b[3].ki.wScan, L'e');
+    EXPECT_EQ(b[4].ki.wVk, VK_SPACE);
+}
+TEST(InputBatch, OnlyTheRealKeyIsLeftDown) {
+    // The user is still holding it, and their own release completes it.
+    int down = 0;
+    for (const INPUT& in : buildInputBatch(replaceOp(3, L"eel ", true), {}, kSpace)) {
+        if (in.ki.wVk == VK_SPACE) EXPECT_FALSE(isUp(in));
+        if (in.ki.wVk == VK_BACK) down = isUp(in) ? 0 : down + 1;
+        if (in.ki.dwFlags & KEYEVENTF_UNICODE) EXPECT_NE(in.ki.wScan, L' ');
+    }
+    EXPECT_EQ(down, 0) << "Backspace left stuck down";
 }
 TEST(InputBatch, ShiftIsReleasedForTheEditAndRestoredBeforeTheKey) {
     const auto b = buildInputBatch(replaceOp(1, L"x?", true), {true, false}, {VK_OEM_2, 0x35, false});
-    EXPECT_EQ(b.front().ki.wVk, VK_LSHIFT);
-    EXPECT_TRUE(b.front().ki.dwFlags & KEYEVENTF_KEYUP);
-    EXPECT_EQ(b[b.size() - 2].ki.wVk, VK_LSHIFT);
-    EXPECT_FALSE(b[b.size() - 2].ki.dwFlags & KEYEVENTF_KEYUP);
-    EXPECT_EQ(b.back().ki.wVk, VK_OEM_2);
+    ASSERT_EQ(b.size(), 7u); // Shift up, delete, x, Shift down, the real key, two releases
+    EXPECT_EQ(b[0].ki.wVk, VK_LSHIFT);
+    EXPECT_TRUE(isUp(b[0]));
+    EXPECT_EQ(b[3].ki.wVk, VK_LSHIFT);
+    EXPECT_FALSE(isUp(b[3]));
+    EXPECT_EQ(b[4].ki.wVk, VK_OEM_2);
 }
 TEST(InputBatch, UndoTypesPlainText) {
     const auto b = buildInputBatch(replaceOp(3, L"eh", false), {}, kSpace);
-    EXPECT_EQ(b.size(), 3u * 2 + 2u * 2);
+    EXPECT_EQ(b.size(), 3u + 2u + 1u + 2u);
     EXPECT_TRUE(b.back().ki.dwFlags & KEYEVENTF_UNICODE);
 }
 

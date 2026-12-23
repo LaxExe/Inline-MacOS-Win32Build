@@ -155,112 +155,15 @@ int MacInjector::getValidToken(InjectionOp::Source source) const {
 
 bool MacInjector::executeImmediate(const InjectionOp& op) {
     switch (op.type) {
-        case InjectionOp::BACKSPACE_N:
-            postBackspaces(op.count);
-            break;
-        case InjectionOp::TYPE_TEXT:
-            postTaggedUnicodeString(op.text);
-            break;
-        case InjectionOp::REPLACE_TEXT:
-            postBackspaces(op.count);
-            postTaggedUnicodeString(op.text);
-            break;
-        case InjectionOp::MOVE_CARET:
-            break;
+        case InjectionOp::BACKSPACE_N: return postEdit(op.count, {});
+        case InjectionOp::TYPE_TEXT: return postEdit(0, op.text);
+        case InjectionOp::REPLACE_TEXT: return postEdit(op.count, op.text);
+        case InjectionOp::MOVE_CARET: break;
     }
     return true;
 }
 
-static CGKeyCode charToKeyCode(wchar_t ch) {
-    switch (ch) {
-        case L'a': case L'A': return kVK_ANSI_A;
-        case L'b': case L'B': return kVK_ANSI_B;
-        case L'c': case L'C': return kVK_ANSI_C;
-        case L'd': case L'D': return kVK_ANSI_D;
-        case L'e': case L'E': return kVK_ANSI_E;
-        case L'f': case L'F': return kVK_ANSI_F;
-        case L'g': case L'G': return kVK_ANSI_G;
-        case L'h': case L'H': return kVK_ANSI_H;
-        case L'i': case L'I': return kVK_ANSI_I;
-        case L'j': case L'J': return kVK_ANSI_J;
-        case L'k': case L'K': return kVK_ANSI_K;
-        case L'l': case L'L': return kVK_ANSI_L;
-        case L'm': case L'M': return kVK_ANSI_M;
-        case L'n': case L'N': return kVK_ANSI_N;
-        case L'o': case L'O': return kVK_ANSI_O;
-        case L'p': case L'P': return kVK_ANSI_P;
-        case L'q': case L'Q': return kVK_ANSI_Q;
-        case L'r': case L'R': return kVK_ANSI_R;
-        case L's': case L'S': return kVK_ANSI_S;
-        case L't': case L'T': return kVK_ANSI_T;
-        case L'u': case L'U': return kVK_ANSI_U;
-        case L'v': case L'V': return kVK_ANSI_V;
-        case L'w': case L'W': return kVK_ANSI_W;
-        case L'x': case L'X': return kVK_ANSI_X;
-        case L'y': case L'Y': return kVK_ANSI_Y;
-        case L'z': case L'Z': return kVK_ANSI_Z;
-        case L'0': case L')': return kVK_ANSI_0;
-        case L'1': case L'!': return kVK_ANSI_1;
-        case L'2': case L'@': return kVK_ANSI_2;
-        case L'3': case L'#': return kVK_ANSI_3;
-        case L'4': case L'$': return kVK_ANSI_4;
-        case L'5': case L'%': return kVK_ANSI_5;
-        case L'6': case L'^': return kVK_ANSI_6;
-        case L'7': case L'&': return kVK_ANSI_7;
-        case L'8': case L'*': return kVK_ANSI_8;
-        case L'9': case L'(': return kVK_ANSI_9;
-        case L' ': return kVK_Space;
-        case L'\n': return kVK_Return;
-        case L'\t': return kVK_Tab;
-        case L'\'': case L'"': return kVK_ANSI_Quote;
-        case L'.': case L'>': return kVK_ANSI_Period;
-        case L',': case L'<': return kVK_ANSI_Comma;
-        case L'-': case L'_': return kVK_ANSI_Minus;
-        case L'=': case L'+': return kVK_ANSI_Equal;
-        case L';': case L':': return kVK_ANSI_Semicolon;
-        case L'/': case L'?': return kVK_ANSI_Slash;
-        case L'\\': case L'|': return kVK_ANSI_Backslash;
-        case L'[': case L'{': return kVK_ANSI_LeftBracket;
-        case L']': case L'}': return kVK_ANSI_RightBracket;
-        case L'`': case L'~': return kVK_ANSI_Grave;
-        default: return (CGKeyCode)0;
-    }
-}
-
-void MacInjector::postTaggedKeyEvent(CGKeyCode key, bool keyDown) {
-    CGEventRef e = CGEventCreateKeyboardEvent(eventSource_, key, keyDown);
-    if (!e) return;
-    CGEventSetFlags(e, 0);
-    CGEventSetIntegerValueField(e, kCGEventSourceUserData, kOurAppMagicTagValue);
-    postEvent(e);
-    CFRelease(e);
-}
-
-void MacInjector::postTaggedUnicodeEvent(wchar_t ch) {
-    UniChar u = static_cast<UniChar>(ch);
-
-    CGEventRef eDown = CGEventCreateKeyboardEvent(eventSource_, 0, true);
-    if (eDown) {
-        CGEventSetFlags(eDown, 0);
-        CGEventKeyboardSetUnicodeString(eDown, 1, &u);
-        CGEventSetIntegerValueField(eDown, kCGEventSourceUserData, kOurAppMagicTagValue);
-        postEvent(eDown);
-        CFRelease(eDown);
-    }
-
-    CGEventRef eUp = CGEventCreateKeyboardEvent(eventSource_, 0, false);
-    if (eUp) {
-        CGEventSetFlags(eUp, 0);
-        CGEventKeyboardSetUnicodeString(eUp, 1, &u);
-        CGEventSetIntegerValueField(eUp, kCGEventSourceUserData, kOurAppMagicTagValue);
-        postEvent(eUp);
-        CFRelease(eUp);
-    }
-}
-
-// Post one key-down/key-up pair that types up to kMaxUnicodeChunk UTF-16 units at once.
-// CGEventKeyboardSetUnicodeString accepts a multi-character payload, so a whole corrected word
-// goes out as a single event pair instead of 2 events (and a sleep) per character.
+// CGEventKeyboardSetUnicodeString accepts several characters, so a whole corrected word goes out as one press.
 static constexpr size_t kMaxUnicodeChunk = 16;
 
 static void toUtf16(const std::wstring& in, std::vector<UniChar>& out) {
@@ -278,7 +181,7 @@ static void toUtf16(const std::wstring& in, std::vector<UniChar>& out) {
     }
 }
 
-void MacInjector::postTaggedUnicodeString(const std::wstring& text) {
+void MacInjector::postText(const std::wstring& text) {
     if (text.empty()) return;
 
     // Fast stack buffer for words <= 64 UTF-16 units (zero heap allocations)
@@ -304,48 +207,43 @@ void MacInjector::postTaggedUnicodeString(const std::wstring& text) {
         totalUnits = heapUnits.size();
     }
 
-    for (size_t off = 0; off < totalUnits; off += kMaxUnicodeChunk) {
-        size_t n = std::min(kMaxUnicodeChunk, totalUnits - off);
+    for (size_t off = 0, n = 0; off < totalUnits; off += n) {
+        n = std::min(kMaxUnicodeChunk, totalUnits - off);
         // Never split a surrogate pair across two events.
         if (n > 0 && off + n < totalUnits && (buf[off + n - 1] & 0xFC00) == 0xD800) {
             --n;
         }
-        if (unicodeDownEvent_ && unicodeUpEvent_) {
-            CGEventSetFlags(unicodeDownEvent_, 0);
-            CGEventKeyboardSetUnicodeString(unicodeDownEvent_, n, &buf[off]);
-            postEvent(unicodeDownEvent_);
-
-            CGEventSetFlags(unicodeUpEvent_, 0);
-            CGEventKeyboardSetUnicodeString(unicodeUpEvent_, n, &buf[off]);
-            postEvent(unicodeUpEvent_);
-        } else {
-            for (int down = 1; down >= 0; --down) {
-                CGEventRef e = CGEventCreateKeyboardEvent(eventSource_, 0, down != 0);
-                if (!e) continue;
-                CGEventSetFlags(e, 0);
-                CGEventKeyboardSetUnicodeString(e, n, &buf[off]);
-                CGEventSetIntegerValueField(e, kCGEventSourceUserData, kOurAppMagicTagValue);
-                postEvent(e);
-                CFRelease(e);
-            }
-        }
+        CGEventSetFlags(unicodeDownEvent_, 0);
+        CGEventKeyboardSetUnicodeString(unicodeDownEvent_, n, &buf[off]);
+        post(unicodeDownEvent_);
     }
 }
 
-void MacInjector::postBackspaces(int count) {
-    if (backspaceDownEvent_ && backspaceUpEvent_) {
-        for (int i = 0; i < count; ++i) {
-            CGEventSetFlags(backspaceDownEvent_, 0);
-            postEvent(backspaceDownEvent_);
-            CGEventSetFlags(backspaceUpEvent_, 0);
-            postEvent(backspaceUpEvent_);
-        }
-    } else {
-        for (int i = 0; i < count; ++i) {
-            postTaggedKeyEvent(kVK_Delete, true);
-            postTaggedKeyEvent(kVK_Delete, false);
-        }
+void MacInjector::post(CGEventRef e) {
+    if (sink_) sink_(e);
+    else postEvent(e);
+}
+
+// Every press first, every release afterwards. An app redraws whenever it catches up with its events, so each one that
+// stands between the first deletion and the finished word is a chance to see the word half fixed. Repeated presses
+// without a release are what a held key looks like, so apps already cope with them.
+bool MacInjector::postEdit(int backspaces, const std::wstring& text) {
+    if (!backspaceDownEvent_ || !backspaceUpEvent_ || !unicodeDownEvent_ || !unicodeUpEvent_) return false;
+    CGEventSetFlags(backspaceDownEvent_, 0);
+    for (int i = 0; i < backspaces; ++i) {
+        CGEventSetIntegerValueField(backspaceDownEvent_, kCGKeyboardEventAutorepeat, i > 0 ? 1 : 0);
+        post(backspaceDownEvent_);
     }
+    postText(text);
+    if (backspaces > 0) {
+        CGEventSetFlags(backspaceUpEvent_, 0);
+        post(backspaceUpEvent_);
+    }
+    if (!text.empty()) {
+        CGEventSetFlags(unicodeUpEvent_, 0);
+        post(unicodeUpEvent_);
+    }
+    return true;
 }
 
 void MacInjector::run() {
@@ -367,23 +265,6 @@ void MacInjector::run() {
             continue; // stale op, drop silently
         }
 
-        // No inter-event sleeps: each CGEventPost already takes tens of microseconds and the
-        // session event queue preserves ordering, so a full replacement completes in ~1-2 ms
-        // instead of ~30 ms. The shorter the window, the less chance the user's next keystrokes
-        // interleave with the replacement.
-        switch (op.type) {
-            case InjectionOp::BACKSPACE_N:
-                postBackspaces(op.count);
-                break;
-            case InjectionOp::TYPE_TEXT:
-                postTaggedUnicodeString(op.text);
-                break;
-            case InjectionOp::REPLACE_TEXT:
-                postBackspaces(op.count);
-                postTaggedUnicodeString(op.text);
-                break;
-            case InjectionOp::MOVE_CARET:
-                break;
-        }
+        (void)executeImmediate(op);
     }
 }
