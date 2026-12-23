@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Inline &mdash; Native Autocorrect and Ghost Text for macOS</title>
-  <meta name="description" content="Fast, dictionary-backed autocorrect and predictive ghost text for macOS. 100% on-device C++20 with zero telemetry, sub-microsecond latency, and single-key undo.">
+  <title>Inline &mdash; Native Autocorrect and Ghost Text for macOS &amp; Windows</title>
+  <meta name="description" content="Fast, dictionary-backed autocorrect and predictive ghost text for macOS and Windows. 100% on-device C++20 with zero telemetry, sub-microsecond latency, and single-key undo.">
   <link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
   <link rel="icon" type="image/png" sizes="32x32" href="assets/icon_32x32.png">
   <link rel="icon" type="image/png" sizes="16x16" href="assets/icon_16x16.png">
@@ -258,7 +258,7 @@
     }
 
     .hero-header-block {
-      max-width: 680px;
+      max-width: 840px;
       margin-bottom: 40px;
     }
 
@@ -281,6 +281,7 @@
       font-size: 18px;
       line-height: 1.6;
       color: var(--ink-secondary);
+      max-width: 660px;
       margin-bottom: 28px;
     }
 
@@ -339,6 +340,27 @@
     .btn-hero-secondary:hover {
       background-color: var(--surface-pill-hover);
       border-color: var(--line-strong);
+    }
+
+    .btn-hero-secondary svg {
+      width: 14px;
+      height: 14px;
+      fill: currentColor;
+    }
+
+    .kbd-win-sub {
+      display: block;
+      margin-top: 5px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--ink-muted);
+    }
+
+    .install-note {
+      margin-top: 8px;
+      font-size: 12px;
+      line-height: 1.45;
+      color: var(--ink-muted);
     }
 
     .hero-meta-line {
@@ -1188,7 +1210,7 @@
 
     .install-cards-grid {
       display: grid;
-      grid-template-columns: repeat(3, minmax(0, 1fr));
+      grid-template-columns: repeat(2, minmax(0, 1fr));
       gap: 18px;
       margin-top: 32px;
     }
@@ -1565,7 +1587,7 @@
             <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>
           </svg>
         </button>
-        <a href="https://github.com/LaxExe/Inline-MacOS-Win32Build/releases/download/v1.13/Inline-v1.13-macOS.dmg" class="nav-cta-pill">
+        <a href="#install" class="nav-cta-pill">
           <span>Download</span>
         </a>
       </div>
@@ -1578,17 +1600,21 @@
       <div class="hero-header-block">
         <h1 class="hero-h1">
           Native autocorrect.
-          <span class="muted-line">Right at home on Mac.</span>
+          <span class="muted-line">Right at home on Mac &amp; Windows.</span>
         </h1>
 
         <p class="hero-subtitle">
-          Dictionary-backed typo correction, run-together word splitting, and inline ghost text for every macOS application. Runs locally in C++20 in under 2 microseconds with single-key undo.
+          Dictionary-backed typo correction, run-together word splitting, and inline ghost text for every macOS and Windows application. Runs locally in C++20 in under 2 microseconds with single-key undo.
         </p>
 
         <div class="hero-cta-row">
-          <a href="https://github.com/LaxExe/Inline-MacOS-Win32Build/releases/download/v1.13/Inline-v1.13-macOS.dmg" class="btn-hero-primary" id="downloadMacBtn">
+          <a href="https://github.com/LaxExe/Inline-MacOS-Win32Build/releases/download/v1.13/Inline-v1.13-macOS.dmg" class="btn-hero-primary" id="downloadMacBtn" data-download-platform="macOS">
             <svg viewBox="0 0 384 512" aria-hidden="true"><path d="M318.7 268.7c-.2-36.7 16.4-64.4 50-84.8-18.8-26.9-47.2-41.7-84.7-44.6-35.5-2.8-74.3 20.7-88.5 20.7-15 0-49.4-19.7-76.4-19.7C63.3 141.2 4 184.8 4 273.5q0 39.3 14.4 81.2c12.8 36.7 59 126.7 107.2 125.2 25.2-.6 43-17.9 75.8-17.9 31.8 0 48.3 17.9 76.4 17.9 48.6-.7 90.4-82.5 102.6-119.3-65.2-30.7-61.7-90-61.7-91.9zm-56.6-164.2c27.3-32.4 24.8-61.9 24-72.5-24.1 1.4-52 16.4-67.9 34.9-17.5 19.8-27.8 44.3-25.6 71.9 26.1 2 49.9-11.4 69.5-34.3z"/></svg>
-            <span>Download for Mac (v1.13)</span>
+            <span>Download for Mac</span>
+          </a>
+          <a href="https://github.com/LaxExe/Inline-MacOS-Win32Build/releases/download/v1.13/Inline-v1.13.0-Windows-Setup.exe" class="btn-hero-primary" id="downloadWinBtn" data-download-platform="Windows">
+            <svg viewBox="0 0 448 512" aria-hidden="true"><path d="M0 93.7l183.6-25.3v177.4H0V93.7zm0 324.6l183.6 25.3V268.4H0v149.9zm203.8 28L448 480V268.4H203.8v177.9zm0-380.6v180.1H448V32L203.8 65.7z"/></svg>
+            <span>Download for Windows</span>
           </a>
           <a href="#demo" class="btn-hero-secondary">
             <span>Try live playground</span>
@@ -1596,7 +1622,7 @@
         </div>
 
         <div class="hero-meta-line">
-          <span>macOS 12+ &middot; Apple Silicon &amp; Intel</span>
+          <span>v1.13 &middot; macOS 12+ &middot; Windows 10/11 (64-bit)</span>
           <span class="meta-sep">&bull;</span>
           <span id="downloadStat"><strong id="downloadCountNum">35</strong> downloads so far</span>
         </div>
@@ -1633,7 +1659,7 @@
                 <span class="window-dot"></span>
                 <span class="window-dot"></span>
               </div>
-              <span>Inline for macOS</span>
+              <span>Inline for macOS &amp; Windows</span>
             </div>
             <span>100% On-Device</span>
           </div>
@@ -2203,6 +2229,7 @@ CGEventRef <span class="fn">MacKeyboardHook::eventTapCallback</span>(CGEventTapP
                     <kbd class="kbd-key"><abbr title="Shift">&#x21E7;</abbr></kbd>
                     <kbd class="kbd-key">K</kbd>
                   </div>
+                  <span class="kbd-win-sub">Win: Ctrl+Alt+Shift+K</span>
                 </td>
                 <td>Toggle Autocorrect Engine On / Off system-wide.</td>
               </tr>
@@ -2214,6 +2241,7 @@ CGEventRef <span class="fn">MacKeyboardHook::eventTapCallback</span>(CGEventTapP
                     <kbd class="kbd-key"><abbr title="Shift">&#x21E7;</abbr></kbd>
                     <kbd class="kbd-key">G</kbd>
                   </div>
+                  <span class="kbd-win-sub">Win: Ctrl+Alt+Shift+G</span>
                 </td>
                 <td>Toggle Ghost Text Predictions (Beta) On / Off.</td>
               </tr>
@@ -2225,6 +2253,7 @@ CGEventRef <span class="fn">MacKeyboardHook::eventTapCallback</span>(CGEventTapP
                     <kbd class="kbd-key"><abbr title="Shift">&#x21E7;</abbr></kbd>
                     <kbd class="kbd-key">D</kbd>
                   </div>
+                  <span class="kbd-win-sub">Win: Ctrl+Alt+Shift+D</span>
                 </td>
                 <td>Add highlighted word in any app to Known Words (customizable in Settings &gt; Typing Engine).</td>
               </tr>
@@ -2265,6 +2294,16 @@ CGEventRef <span class="fn">MacKeyboardHook::eventTapCallback</span>(CGEventTapP
             <tr>
               <td>
                 <div class="cat-icon-wrap">
+                  <svg class="cat-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>
+                  <span>Windows Native</span>
+                </div>
+              </td>
+              <td>Notepad, Word, Outlook, Edge, Chrome, Slack, Discord, VS Code</td>
+              <td><span class="status-tag">Win32 Hook + UIA</span></td>
+            </tr>
+            <tr>
+              <td>
+                <div class="cat-icon-wrap">
                   <svg class="cat-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="4"/><line x1="21.17" y1="8" x2="12" y2="8"/><line x1="3.95" y1="6.06" x2="8.54" y2="14"/><line x1="10.88" y1="21.94" x2="15.46" y2="14"/></svg>
                   <span>Web Browsers</span>
                 </div>
@@ -2301,31 +2340,51 @@ CGEventRef <span class="fn">MacKeyboardHook::eventTapCallback</span>(CGEventTapP
   <!-- 8. "Get Inline" Install Section -->
   <section class="install-section" id="install">
     <div class="cv-column">
-      <h2 class="section-h2">Runs wherever you type on Mac.</h2>
+      <h2 class="section-h2">Runs wherever you type on Mac and Windows.</h2>
       <p class="section-lead">
-        Install via Homebrew, run the one-line terminal installer (clears Gatekeeper quarantine automatically), or grab the universal DMG.
+        Grab the native macOS DMG or Windows per-user Setup.exe installer, install via Homebrew on Mac, or build from source.
       </p>
 
       <div class="install-cards-grid">
-        <!-- Card 1: DMG -->
+        <!-- Card 1: macOS DMG -->
         <div class="install-card">
           <div>
-            <h3>Direct DMG Installer</h3>
+            <h3>macOS Installer (DMG)</h3>
             <p>
-              Native menu bar app bundle (<code>Inline.app</code>) with adaptive contrast icon, guided permissions, and Qt 6 settings.
+              Native menu bar app bundle (<code>Inline.app</code>) for macOS 12+ on Apple Silicon &amp; Intel with adaptive icon, guided permissions, and Qt 6 settings.
             </p>
           </div>
           <div>
-            <a href="https://github.com/LaxExe/Inline-MacOS-Win32Build/releases/download/v1.13/Inline-v1.13-macOS.dmg" class="btn-hero-primary" style="width: 100%; justify-content: center; height: 42px; font-size: 13.5px;">
+            <a href="https://github.com/LaxExe/Inline-MacOS-Win32Build/releases/download/v1.13/Inline-v1.13-macOS.dmg" class="btn-hero-primary" data-download-platform="macOS" style="width: 100%; justify-content: center; height: 42px; font-size: 13.5px;">
+              <svg viewBox="0 0 384 512" aria-hidden="true"><path d="M318.7 268.7c-.2-36.7 16.4-64.4 50-84.8-18.8-26.9-47.2-41.7-84.7-44.6-35.5-2.8-74.3 20.7-88.5 20.7-15 0-49.4-19.7-76.4-19.7C63.3 141.2 4 184.8 4 273.5q0 39.3 14.4 81.2c12.8 36.7 59 126.7 107.2 125.2 25.2-.6 43-17.9 75.8-17.9 31.8 0 48.3 17.9 76.4 17.9 48.6-.7 90.4-82.5 102.6-119.3-65.2-30.7-61.7-90-61.7-91.9zm-56.6-164.2c27.3-32.4 24.8-61.9 24-72.5-24.1 1.4-52 16.4-67.9 34.9-17.5 19.8-27.8 44.3-25.6 71.9 26.1 2 49.9-11.4 69.5-34.3z"/></svg>
               <span>Download Inline-v1.13-macOS.dmg</span>
             </a>
           </div>
         </div>
 
-        <!-- Card 2: Homebrew & One-Line Script -->
+        <!-- Card 2: Windows Setup.exe -->
         <div class="install-card">
           <div>
-            <h3>Homebrew &amp; Terminal</h3>
+            <h3>Windows Installer (Setup.exe)</h3>
+            <p>
+              Native Win32 + Qt 6 app for 64-bit Windows 10 (2004+) &amp; Windows 11 with the exact same engine, UI Automation password safety, and optional ghost text. Installs per-user with no admin prompt.
+            </p>
+            <p class="install-note">
+              Unsigned installer: if Windows SmartScreen prompts on first launch, choose <em>More info &rarr; Run anyway</em>.
+            </p>
+          </div>
+          <div>
+            <a href="https://github.com/LaxExe/Inline-MacOS-Win32Build/releases/download/v1.13/Inline-v1.13.0-Windows-Setup.exe" class="btn-hero-primary" data-download-platform="Windows" style="width: 100%; justify-content: center; height: 42px; font-size: 13.5px;">
+              <svg viewBox="0 0 448 512" aria-hidden="true"><path d="M0 93.7l183.6-25.3v177.4H0V93.7zm0 324.6l183.6 25.3V268.4H0v149.9zm203.8 28L448 480V268.4H203.8v177.9zm0-380.6v180.1H448V32L203.8 65.7z"/></svg>
+              <span>Download Inline-v1.13.0-Windows-Setup.exe</span>
+            </a>
+          </div>
+        </div>
+
+        <!-- Card 3: Homebrew & One-Line Script (macOS) -->
+        <div class="install-card">
+          <div>
+            <h3>Homebrew &amp; Terminal (macOS)</h3>
             <p>
               Installs directly to <code>/Applications</code>, strips macOS quarantine attributes, and launches Inline in one step.
             </p>
@@ -2348,12 +2407,12 @@ CGEventRef <span class="fn">MacKeyboardHook::eventTapCallback</span>(CGEventTapP
           </div>
         </div>
 
-        <!-- Card 3: Build from Source -->
+        <!-- Card 4: Build from Source -->
         <div class="install-card">
           <div>
             <h3>Build from Source</h3>
             <p>
-              Compile the app bundle, neural predictor helper, and run all 5 GoogleTest unit test suites locally.
+              Compile the native app, neural predictor helper, and run the GoogleTest verification suites locally on macOS or Windows.
             </p>
           </div>
           <div style="display: flex; flex-direction: column; gap: 8px;">
@@ -2366,10 +2425,10 @@ CGEventRef <span class="fn">MacKeyboardHook::eventTapCallback</span>(CGEventTapP
             </div>
             <div class="cmd-box">
               <div class="cmd-box-text">
-                <span class="cli-prompt">$</span>
-                <span id="cmdTest">ctest --test-dir build_release --output-on-failure</span>
+                <span class="cli-prompt">&gt;</span>
+                <span id="cmdWinSource">./tools/package_win.ps1</span>
               </div>
-              <button class="btn-copy" data-target="cmdTest">Copy</button>
+              <button class="btn-copy" data-target="cmdWinSource">Copy</button>
             </div>
           </div>
         </div>
@@ -2399,7 +2458,7 @@ CGEventRef <span class="fn">MacKeyboardHook::eventTapCallback</span>(CGEventTapP
             <span>Inline</span>
           </a>
           <p style="color: var(--ink-muted); max-width: 340px; font-size: 13.5px; line-height: 1.6;">
-            Native C++20 autocorrect and predictive ghost text for macOS. Windows port (beta) available on the <a href="https://github.com/LaxExe/Inline-MacOS-Win32Build/tree/windows-branch" style="text-decoration: underline;" target="_blank" rel="noopener">windows-branch</a>.
+            Native C++20 autocorrect and predictive ghost text for macOS and Windows. Built from one shared engine with zero cloud telemetry.
           </p>
         </div>
 
@@ -2418,8 +2477,9 @@ CGEventRef <span class="fn">MacKeyboardHook::eventTapCallback</span>(CGEventTapP
           <div class="footer-col-title">Resources</div>
           <div class="footer-link-list">
             <a href="https://github.com/LaxExe/Inline-MacOS-Win32Build" target="_blank" rel="noopener">GitHub Repository</a>
-            <a href="https://github.com/LaxExe/Inline-MacOS-Win32Build/releases" target="_blank" rel="noopener">macOS Releases (v1.13)</a>
-            <a href="https://github.com/LaxExe/Inline-MacOS-Win32Build/tree/windows-branch" target="_blank" rel="noopener">Windows Branch (Beta)</a>
+            <a href="https://github.com/LaxExe/Inline-MacOS-Win32Build/releases/tag/v1.13" target="_blank" rel="noopener">Releases &mdash; macOS &amp; Windows (v1.13)</a>
+            <a href="https://github.com/LaxExe/Inline-MacOS-Win32Build/tree/windows-native" target="_blank" rel="noopener">Windows Native Branch</a>
+            <a href="https://github.com/LaxExe/Inline-MacOS-Win32Build/blob/windows-native/WINDOWS.md" target="_blank" rel="noopener">Windows Documentation</a>
             <a href="#shortcuts">Keyboard Shortcuts</a>
           </div>
         </div>
@@ -2427,7 +2487,7 @@ CGEventRef <span class="fn">MacKeyboardHook::eventTapCallback</span>(CGEventTapP
 
       <div class="footer-bottom">
         <span>&copy; 2026 Inline &middot; MIT License</span>
-        <span>macOS Native C++20</span>
+        <span>macOS &amp; Windows Native C++20</span>
       </div>
     </div>
   </footer>
@@ -2493,12 +2553,13 @@ CGEventRef <span class="fn">MacKeyboardHook::eventTapCallback</span>(CGEventTapP
       const ABACUS_KEY = 'downloads-v1';
       const STORAGE_KEY = 'inline_dl_clicks_v1';
 
-      const downloadBtn = document.getElementById('downloadMacBtn');
+      const downloadBtns = document.querySelectorAll('[data-download-platform]');
       const countEl = document.getElementById('downloadCountNum');
       const promptEl = document.getElementById('downloadEmailPrompt');
       const noteInput = document.getElementById('downloadEmailNote');
       const sendBtn = document.getElementById('sendStatEmailBtn');
       const dismissBtn = document.getElementById('dismissEmailPromptBtn');
+      let lastPlatform = 'macOS';
 
       let abacusCount = 0;
       let ghCount = BASE_DOWNLOADS;
@@ -2546,8 +2607,8 @@ CGEventRef <span class="fn">MacKeyboardHook::eventTapCallback</span>(CGEventTapP
 
       function syncMailto() {
         if (!sendBtn || !noteInput) return;
-        const msg = noteInput.value.trim() || 'Hey Lakshman — I just downloaded Inline for macOS (+1 to the download counter)!';
-        const subj = encodeURIComponent('Inline macOS Download (+1 Stat)');
+        const msg = noteInput.value.trim() || ('Hey Lakshman — I just downloaded Inline for ' + lastPlatform + ' (+1 to the download counter)!');
+        const subj = encodeURIComponent('Inline ' + lastPlatform + ' Download (+1 Stat)');
         const body = encodeURIComponent(msg);
         sendBtn.href = 'mailto:lakshman.r.2008@gmail.com?subject=' + subj + '&body=' + body;
       }
@@ -2557,8 +2618,13 @@ CGEventRef <span class="fn">MacKeyboardHook::eventTapCallback</span>(CGEventTapP
         syncMailto();
       }
 
-      if (downloadBtn) {
-        downloadBtn.addEventListener('click', () => {
+      downloadBtns.forEach((btn) => {
+        btn.addEventListener('click', () => {
+          lastPlatform = btn.dataset.downloadPlatform || 'macOS';
+          if (noteInput) {
+            noteInput.value = 'Hey Lakshman — I just downloaded Inline for ' + lastPlatform + ' (+1 to the download counter)!';
+            syncMailto();
+          }
           localClicks = Math.max(localClicks, abacusCount, currentTotal() - BASE_DOWNLOADS) + 1;
           localStorage.setItem(STORAGE_KEY, String(localClicks));
           renderCount();
@@ -2579,7 +2645,7 @@ CGEventRef <span class="fn">MacKeyboardHook::eventTapCallback</span>(CGEventTapP
             })
             .catch(() => {});
         });
-      }
+      });
 
       if (dismissBtn && promptEl) {
         dismissBtn.addEventListener('click', () => {
