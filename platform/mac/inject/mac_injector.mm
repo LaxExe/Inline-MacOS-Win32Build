@@ -219,6 +219,7 @@ void MacInjector::postText(const std::wstring& text) {
     }
 }
 
+static int editMode(); // EXPERIMENT
 void MacInjector::post(CGEventRef e) {
     if (sink_) sink_(e);
     else if (editMode() == 3) CGEventPost(kCGSessionEventTap, e);
