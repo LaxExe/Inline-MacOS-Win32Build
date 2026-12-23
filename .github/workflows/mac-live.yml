@@ -44,7 +44,11 @@ jobs:
           ps -o rss=,%cpu= -p $APP | awk '{printf "Memory %d MB, CPU %s%%\n", $1/1024, $2}'
           footprint -p $APP 2>/dev/null | grep -i 'footprint:' | head -1 || true
           kill -0 $APP || { echo "Inline crashed"; exit 1; }
-          osascript -e "tell application \"Inline\" to quit" || kill $APP; sleep 3; echo "Saved counts:"; cat "$INLINE_DATA_DIR/stats.txt"
+          # The system asks like this when the user restarts or logs out. Refusing would block the restart.
+          osascript -e 'tell application "Inline" to quit' || true
+          sleep 4
+          if kill -0 $APP 2>/dev/null; then echo "Inline refused to quit when the system asked"; kill $APP; exit 1; fi
+          echo "Quit when asked. Saved counts:"; cat "$INLINE_DATA_DIR/stats.txt"
           exit $RESULT
       - name: First run, restart and uninstall
         if: success() || failure()
