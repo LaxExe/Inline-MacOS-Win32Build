@@ -42,8 +42,9 @@ jobs:
           osascript -e 'tell application "System Events" to key code 53'
           sleep 1
           ps -o rss=,%cpu= -p $APP | awk '{printf "Memory %d MB, CPU %s%%\n", $1/1024, $2}'
+          footprint -p $APP 2>/dev/null | grep -i 'footprint:' | head -1 || true
           kill -0 $APP || { echo "Inline crashed"; exit 1; }
-          kill $APP; sleep 2; cat "$INLINE_DATA_DIR/stats.txt" 2>/dev/null
+          osascript -e "tell application \"Inline\" to quit" || kill $APP; sleep 3; echo "Saved counts:"; cat "$INLINE_DATA_DIR/stats.txt"
           exit $RESULT
       - name: First run, restart and uninstall
         if: success() || failure()

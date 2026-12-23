@@ -10,6 +10,7 @@
 #include "platform/mac/power/power_monitor.h"
 #include "platform/mac/predict/predictor_client.h"
 #include <Carbon/Carbon.h>
+#include <malloc/malloc.h>
 #include <pthread/qos.h>
 
 namespace {
@@ -55,6 +56,7 @@ public:
         registerAppearanceNotifications([this]() { if (onAppearanceChanged) onAppearanceChanged(); });
         registerAppReopenCallback([this]() { if (onReopenRequested) onReopenRequested(); });
         startKeyboardLayoutTracking();
+        malloc_zone_pressure_relief(nullptr, 0); // building the dictionary index frees a lot; give it back to macOS
         context_.start();
         registerPassiveMonitors({[this]() { engine_.notifyCaretJump(CaretJump::Click); },
                                  [this]() { engine_.dismissGhost(); },
