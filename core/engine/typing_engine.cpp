@@ -34,7 +34,7 @@ bool isWordPart(wchar_t raw) {
     return c == 0x2019 || chars::isAlpha(c) || (c >= 0x0300 && c <= 0x036F);
 }
 
-std::string quoted(const std::wstring& w) { return "\"" + wideToUtf8(w) + "\""; }
+std::string inQuotes(const std::wstring& w) { return "\"" + wideToUtf8(w) + "\""; }
 
 } // namespace
 
@@ -390,7 +390,7 @@ void TypingEngine::handleCharacter(wchar_t ch) {
     }
 
     if (logging() && ports_.guard->fieldSafety() == FieldSafety::Safe) {
-        log("Key typed: '" + wideToUtf8(std::wstring(1, ch)) + "'  |  Current word buffer: " + quoted(currentWord_.chars));
+        log("Key typed: '" + wideToUtf8(std::wstring(1, ch)) + "'  |  Current word buffer: " + inQuotes(currentWord_.chars));
     }
 }
 
@@ -456,8 +456,8 @@ bool TypingEngine::handleBackspace(bool canSwallow) {
             currentWord_.chars = replayContext(history_);
         }
         if (logging()) {
-            log("[UNDO_REVERT] " + quoted(undo.correctedText) + " -> " + quoted(undo.revertedText) + " (" +
-                std::to_string(op.count) + " Backspaces + " + quoted(op.text) + ")");
+            log("[UNDO_REVERT] " + inQuotes(undo.correctedText) + " -> " + inQuotes(undo.revertedText) + " (" +
+                std::to_string(op.count) + " Backspaces + " + inQuotes(op.text) + ")");
         }
         return canSwallow;
     }
@@ -481,7 +481,7 @@ bool TypingEngine::handleBackspace(bool canSwallow) {
     else scheduleGhost(false);
 
     if (logging() && ports_.guard->fieldSafety() == FieldSafety::Safe) {
-        log("[BACKSPACE] Current word buffer: " + quoted(currentWord_.chars));
+        log("[BACKSPACE] Current word buffer: " + inQuotes(currentWord_.chars));
     }
     return false;
 }
@@ -561,8 +561,8 @@ bool TypingEngine::handleWordBoundary(wchar_t delimiter, bool canSwallow) {
                 appendHistory(correction.corrected + std::wstring(1, delimiter));
                 wordForContext = correction.corrected;
                 if (logging()) {
-                    log("[CORRECTED] " + quoted(word) + " -> " + quoted(correction.corrected) + " (" +
-                        std::to_string(op.count) + " Backspaces + " + quoted(op.text) + ")");
+                    log("[CORRECTED] " + inQuotes(word) + " -> " + inQuotes(correction.corrected) + " (" +
+                        std::to_string(op.count) + " Backspaces + " + inQuotes(op.text) + ")");
                 }
             } else {
                 // The OS refused the edit: the word stays as typed and there is nothing to undo.
@@ -573,8 +573,8 @@ bool TypingEngine::handleWordBoundary(wchar_t delimiter, bool canSwallow) {
     } else {
         undoSM_.onOtherKey();
         if (logging() && ports_.guard->fieldSafety() == FieldSafety::Safe) {
-            log(allowed ? "Word confirmed: " + quoted(word) + " (No typo detected)"
-                        : "Word left alone: " + quoted(word) + " (Caret moved, whole word not seen)");
+            log(allowed ? "Word confirmed: " + inQuotes(word) + " (No typo detected)"
+                        : "Word left alone: " + inQuotes(word) + " (Caret moved, whole word not seen)");
         }
     }
     if (!applied) appendHistory(std::wstring(1, delimiter));
