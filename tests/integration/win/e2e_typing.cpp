@@ -210,6 +210,23 @@ std::wstring focusedText() {
     return text;
 }
 
+// True once the app's text box, not just its window, has keyboard focus. Slow machines can take many seconds.
+bool textBoxHasFocus() {
+    bool ready = false;
+    std::thread([&] {
+        CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        {
+            UiaSession uia;
+            uia.open(1000);
+            CONTROLTYPEID type = 0;
+            if (auto el = uia.focusedElement()) el->get_CachedControlType(&type);
+            ready = type == UIA_EditControlTypeId || type == UIA_DocumentControlTypeId;
+        }
+        CoUninitialize();
+    }).join();
+    return ready;
+}
+
 struct RealApps : E2E {
     PROCESS_INFORMATION app = {};
     void launch(std::wstring cmd, const std::string& exe, DWORD settleMs = 2500) {
@@ -230,6 +247,9 @@ struct RealApps : E2E {
         CloseHandle(app.hThread);
     }
     void exercise() {
+        for (int i = 0; i < 100 && !textBoxHasFocus(); ++i) Sleep(200);
+        ASSERT_TRUE(textBoxHasFocus()) << "the app never became ready to type into";
+        Sleep(500);
         if (rt) waitSafe();
         type(L"I saw teh cat and recieved it. ok");
         Sleep(400);
