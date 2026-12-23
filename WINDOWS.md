@@ -61,6 +61,7 @@ cmake -B build_mingw -G Ninja -DCMAKE_TOOLCHAIN_FILE=$PWD/cmake/mingw-w64.cmake 
 | Typing behaviour | `TypingEngine.*`, including a fuzzer that types, clicks, pastes and undoes at random |
 | Windows building blocks | `WinPlatformUnits` |
 | Real hook, real windows | `WindowsEndToEnd`, including Edge and Notepad |
+| Mac app | `ctest` on a Mac, plus `live_typing` (CI only: it takes over the keyboard) |
 | Installed product | `tools/smoke_test_win.ps1` installs, types, checks idle CPU and uninstalls |
 
 ## Known limits

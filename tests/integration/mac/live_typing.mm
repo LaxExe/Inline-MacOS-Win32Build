@@ -214,7 +214,14 @@ TEST_F(Live, PasswordsAreNeverTouched) {
     focus(kSecretBox);
     type("teh recieve ");
     EXPECT_EQ(textOf(kSecretBox), "teh recieve ");
-    EXPECT_TRUE(rt->engine().trackedTextForTest().empty());
+    // macOS withholds these keys from every app, so the engine may still hold the previous field's text. What it must
+    // not hold is any of the password.
+    const std::wstring held = rt->engine().trackedTextForTest();
+    EXPECT_EQ(held.find(L"recieve"), std::wstring::npos) << std::string(held.begin(), held.end());
+    EXPECT_EQ(held.find(L"receive"), std::wstring::npos) << std::string(held.begin(), held.end());
+    focus(kTextView);
+    type("so recieve ");
+    EXPECT_EQ(textOf(kTextView), "So receive ") << "typing must work again after leaving the password box";
 }
 TEST_F(Live, FinishingAWordAfterMovingTheCaretNeverDamagesIt) {
     for (const char* w : {"world", "tomorrow", "interesting", "receive", "meeting", "people", "question", "different"}) {
