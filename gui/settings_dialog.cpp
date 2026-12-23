@@ -41,6 +41,10 @@ static void applyTitleBarTheme(WId id, bool dark) {
 static bool isSandboxed() { return qEnvironmentVariableIsSet("INLINE_DATA_DIR"); }
 
 static bool isAncestorDarkTheme(const QWidget* w) {
+    for (const QWidget* w2 = w; w2; w2 = w2->parentWidget()) { // onboarding announces its theme this way
+        const QVariant dark = w2->property("inlineDark");
+        if (dark.isValid()) return dark.toBool();
+    }
     for (const QWidget* cur = w; cur; cur = cur->parentWidget()) {
         if (auto* dlg = qobject_cast<const SettingsDialog*>(cur)) {
             return dlg->isDarkTheme();

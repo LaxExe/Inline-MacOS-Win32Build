@@ -547,6 +547,7 @@ void PermissionDialog::toggleTheme() {
 }
 
 void PermissionDialog::applyTheme() {
+    setProperty("inlineDark", dark_); // for shared controls such as the switch
     const Palette c = paletteFor(dark_);
     auto n = [](const QColor& q) { return q.name(); };
     const QString ink = dark_ ? "#F4F4F5" : "#111827", onInk = dark_ ? "#18181B" : "#FFFFFF";

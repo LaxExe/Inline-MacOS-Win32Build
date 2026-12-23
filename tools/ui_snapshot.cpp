@@ -2,6 +2,7 @@
 #include "core/config/app_config.h"
 #include "gui/permission_dialog.h"
 #include "gui/settings_dialog.h"
+#include "platform/platform_system.h"
 #include <QApplication>
 #include <QDir>
 #include <QThread>
@@ -9,6 +10,9 @@
 int main(int argc, char** argv) {
     qputenv("INLINE_DATA_DIR", (QDir::tempPath() + "/inline_snapshot_data").toLocal8Bit());
     QApplication app(argc, argv);
+#ifdef _WIN32
+    setKeyboardHookHealthy(true); // show the screens as they look on a working computer
+#endif
     const QString out = argc > 1 ? argv[1] : "ui";
     QDir().mkpath(out);
     for (int theme : {1, 2}) {
