@@ -17,13 +17,14 @@ System-wide autocorrect that runs entirely on your computer. Mac and Windows now
 - The dictionary loads faster and uses about half the memory.
 
 ### Install
-- **Mac:** open `Inline-v1.14-macOS.dmg` and drag Inline to Applications, or run
+- **Mac (Apple Silicon, macOS 26 or later):** open `Inline-v1.14-macOS.dmg` and drag Inline to Applications, or run
   `curl -fsSL https://raw.githubusercontent.com/LaxExe/Inline-MacOS-Win32Build/mac-branch/install.sh | bash`
 - **Windows 10 (2004) or 11, 64-bit:** run `Inline-v1.14.0-Windows-Setup.exe`. No administrator password needed.
 
 These installers are not code-signed yet, so Windows SmartScreen and macOS Gatekeeper show a warning. After updating on a Mac, you may need to allow Accessibility and Input Monitoring again.
 
 ### Good to know
+- Intel Macs and versions before macOS 26 are not supported by this build. That was already true of 1.13.
 - If macOS's own autocorrect is on, it can change words Inline left alone. Inline's menu links to the setting.
 - Apps running as administrator, and Chinese, Japanese and Korean input, are not corrected.
 - Ghost text is still in beta and off by default.
