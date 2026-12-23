@@ -26,6 +26,12 @@ jobs:
       - name: Real event tap against real windows
         if: success() || failure()
         run: cd build && ./tests/live_typing
+      - name: EXPERIMENT ways of applying a fix
+        if: success() || failure()
+        run: |
+          cd build
+          for round in 1 2; do for m in 0 1 2 3; do echo "[ mode ] $m"; INLINE_EDIT_MODE=$m ./tests/live_typing --gtest_filter='*Flicker*:Live.CorrectsInFieldsAndTextViews:Live.BackspaceUndoes' 2>&1 | grep -E 'flicker \]|ax \]|FAILED|Which is' ; done; done
+          true
       - name: Packaged app, its menu and its windows
         if: success() || failure()
         run: |

@@ -1,4 +1,5 @@
 #include "platform/win/inject/win_injector.h"
+#include <algorithm>
 
 static INPUT keyInput(WORD vk, WORD scan, DWORD flags) {
     INPUT in = {};
@@ -22,11 +23,24 @@ std::vector<INPUT> buildInputBatch(const InjectionOp& op, HeldShift shift, const
     if (shift.left) batch.push_back(keyInput(VK_LSHIFT, 0x2A, KEYEVENTF_KEYUP));
     if (shift.right) batch.push_back(keyInput(VK_RSHIFT, 0x36, KEYEVENTF_KEYUP | KEYEVENTF_EXTENDEDKEY));
 
-    // Every press first, every release afterwards. The app redraws whenever it catches up, so the fewer events stand
-    // between the first deletion and the finished word, the less of the edit anyone can see. Repeated presses without
-    // a release are what a held key looks like, so apps already cope with them.
-    for (int i = 0; i < backspaces; ++i) batch.push_back(keyInput(VK_BACK, 0x0E, 0));
-    for (wchar_t unit : text) batch.push_back(keyInput(0, static_cast<WORD>(unit), KEYEVENTF_UNICODE));
+    // Windows merges repeated presses of one key into a single message with a count, which many apps ignore. So a key
+    // is released before it is pressed again. Every other release waits until the finished word is on its way: the app
+    // redraws whenever it catches up, and each event before that point is a chance to see the word half fixed.
+    std::vector<INPUT> releases;
+    for (int i = 0; i < backspaces; ++i) {
+        batch.push_back(keyInput(VK_BACK, 0x0E, 0));
+        batch.push_back(keyInput(VK_BACK, 0x0E, KEYEVENTF_KEYUP));
+    }
+    for (wchar_t c : text) {
+        const WORD unit = static_cast<WORD>(c);
+        const auto held = std::find_if(releases.begin(), releases.end(), [&](const INPUT& in) { return in.ki.wScan == unit; });
+        if (held != releases.end()) {
+            batch.push_back(*held);
+            releases.erase(held);
+        }
+        batch.push_back(keyInput(0, unit, KEYEVENTF_UNICODE));
+        releases.push_back(keyInput(0, unit, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP));
+    }
 
     if (shift.left) batch.push_back(keyInput(VK_LSHIFT, 0x2A, 0));
     if (shift.right) batch.push_back(keyInput(VK_RSHIFT, 0x36, KEYEVENTF_EXTENDEDKEY));
@@ -34,8 +48,7 @@ std::vector<INPUT> buildInputBatch(const InjectionOp& op, HeldShift shift, const
     // Key-down only: the user is still holding this key, and their own release completes it.
     if (replay) batch.push_back(keyInput(trigger.vk, trigger.scan, trigger.extended ? KEYEVENTF_EXTENDEDKEY : 0));
 
-    if (backspaces > 0) batch.push_back(keyInput(VK_BACK, 0x0E, KEYEVENTF_KEYUP));
-    for (wchar_t unit : text) batch.push_back(keyInput(0, static_cast<WORD>(unit), KEYEVENTF_UNICODE | KEYEVENTF_KEYUP));
+    batch.insert(batch.end(), releases.begin(), releases.end());
     return batch;
 }
 

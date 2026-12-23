@@ -221,21 +221,73 @@ void MacInjector::postText(const std::wstring& text) {
 
 void MacInjector::post(CGEventRef e) {
     if (sink_) sink_(e);
+    else if (editMode() == 3) CGEventPost(kCGSessionEventTap, e);
     else postEvent(e);
 }
 
 // Every press first, every release afterwards. An app redraws whenever it catches up with its events, so each one that
 // stands between the first deletion and the finished word is a chance to see the word half fixed. Repeated presses
 // without a release are what a held key looks like, so apps already cope with them.
+// EXPERIMENT
+static int editMode() { static const int m = getenv("INLINE_EDIT_MODE") ? atoi(getenv("INLINE_EDIT_MODE")) : 0; return m; }
+static bool axReplace(int backspaces, const std::wstring& text) {
+    const auto t0 = std::chrono::steady_clock::now();
+    const char* why = "ok";
+    auto us = [&] { return (long long)std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count(); };
+    AXUIElementRef app = AXUIElementCreateApplication(gFrontmostPid.load());
+    AXUIElementSetMessagingTimeout(app, 0.05f);
+    CFTypeRef el = nullptr, rv = nullptr;
+    bool done = false;
+    long long looked = 0;
+    if (AXUIElementCopyAttributeValue(app, kAXFocusedUIElementAttribute, &el) != kAXErrorSuccess || !el) why = "no element";
+    else {
+        AXUIElementRef e = (AXUIElementRef)el;
+        static CFTypeRef described = nullptr;
+        if (!described || !CFEqual(described, el)) {
+            described = CFRetain(el);
+            CFArrayRef a = nullptr, b = nullptr;
+            AXUIElementCopyParameterizedAttributeNames(e, &a);
+            Boolean textSet = false, rangeSet = false;
+            AXUIElementIsAttributeSettable(e, kAXSelectedTextAttribute, &textSet);
+            AXUIElementIsAttributeSettable(e, kAXSelectedTextRangeAttribute, &rangeSet);
+            NSLog(@"[ ax ] text settable %d range settable %d params %@", textSet, rangeSet, [(__bridge NSArray*)a componentsJoinedByString:@" "]);
+            (void)b;
+        }
+        CFRange sel{};
+        if (AXUIElementCopyAttributeValue(e, kAXSelectedTextRangeAttribute, &rv) != kAXErrorSuccess || !rv) why = "no range";
+        else {
+            AXValueGetValue((AXValueRef)rv, kAXValueTypeCFRange, &sel);
+            looked = us();
+            CFRange want = CFRangeMake(sel.location - backspaces, backspaces);
+            AXValueRef w = AXValueCreate(kAXValueTypeCFRange, &want);
+            CFStringRef s = (__bridge_retained CFStringRef)[[NSString alloc] initWithBytes:text.data() length:text.size() * sizeof(wchar_t) encoding:NSUTF32LittleEndianStringEncoding];
+            if (want.location < 0 || sel.length) why = "bad range";
+            else if (AXUIElementSetAttributeValue(e, kAXSelectedTextRangeAttribute, w) != kAXErrorSuccess) why = "range refused";
+            else if (AXUIElementSetAttributeValue(e, kAXSelectedTextAttribute, s) != kAXErrorSuccess) why = "text refused";
+            else done = true;
+            CFRelease(s); CFRelease(w);
+        }
+    }
+    if (rv) CFRelease(rv);
+    if (el) CFRelease(el);
+    CFRelease(app);
+    static int n = 0;
+    if (n++ < 6) NSLog(@"[ ax ] %s looked %lld total %lld us", why, looked, us());
+    return done;
+}
+
 bool MacInjector::postEdit(int backspaces, const std::wstring& text) {
     if (!backspaceDownEvent_ || !backspaceUpEvent_ || !unicodeDownEvent_ || !unicodeUpEvent_) return false;
+    const int mode = editMode(); // 0 pairs, 1 no-repeat downs then ups, 2 accessibility, 3 as 0 but through the session tap
+    if (mode == 2 && !sink_ && axReplace(backspaces, text)) return true;
     CGEventSetFlags(backspaceDownEvent_, 0);
     for (int i = 0; i < backspaces; ++i) {
-        CGEventSetIntegerValueField(backspaceDownEvent_, kCGKeyboardEventAutorepeat, i > 0 ? 1 : 0);
+        CGEventSetIntegerValueField(backspaceDownEvent_, kCGKeyboardEventAutorepeat, 0);
         post(backspaceDownEvent_);
+        if (mode != 1) post(backspaceUpEvent_);
     }
     postText(text);
-    if (backspaces > 0) {
+    if (backspaces > 0 && mode == 1) {
         CGEventSetFlags(backspaceUpEvent_, 0);
         post(backspaceUpEvent_);
     }

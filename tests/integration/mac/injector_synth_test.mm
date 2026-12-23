@@ -41,9 +41,9 @@ using Events = std::vector<std::string>;
 }
 
 TEST(InjectorIntegration, TheFixedWordIsCompleteBeforeAnyKeyIsReleased) {
-    EXPECT_EQ(eventsFor(2, L"he "), (Events{"<", "<r", "+he ", "^<", "^+"}));
-    EXPECT_EQ(eventsFor(1, L"x"), (Events{"<", "+x", "^<", "^+"}));
-    EXPECT_EQ(eventsFor(3, L""), (Events{"<", "<r", "<r", "^<"}));
+    EXPECT_EQ(eventsFor(2, L"he "), (Events{"<", "^<", "<", "^<", "+he ", "^+"}));
+    EXPECT_EQ(eventsFor(1, L"x"), (Events{"<", "^<", "+x", "^+"}));
+    EXPECT_EQ(eventsFor(3, L""), (Events{"<", "^<", "<", "^<", "<", "^<"}));
     EXPECT_EQ(eventsFor(0, L"abc"), (Events{"+abc", "^+"}));
 }
 TEST(InjectorIntegration, LongTextKeepsEveryCharacterEvenAnEmojiOnTheSeam) {

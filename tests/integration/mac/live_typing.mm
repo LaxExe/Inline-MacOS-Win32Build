@@ -440,6 +440,7 @@ struct Browser : Live {
         std::cout << "[ flicker ] Chrome, busy " << busyMs << " ms   " << report << "\n";
         EXPECT_NE(report.find("fix:"), std::string::npos);
         EXPECT_EQ(report.find("fix:0 "), std::string::npos) << "nothing was corrected";
+        EXPECT_NE(report.find("text:right"), std::string::npos) << report;
         [browser terminate];
         [browser waitUntilExit];
         usleep(500000);

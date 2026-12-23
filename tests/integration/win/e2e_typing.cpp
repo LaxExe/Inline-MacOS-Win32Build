@@ -691,6 +691,7 @@ struct BrowserFlicker : RealApps {
         std::cout << "[ flicker ] Edge, busy " << busyMs << " ms   " << report << "\n";
         EXPECT_NE(report.find("fix:"), std::string::npos);
         EXPECT_EQ(report.find("fix:0 "), std::string::npos) << "nothing was corrected";
+        EXPECT_NE(report.find("text:right"), std::string::npos) << report;
     }
 };
 TEST_F(BrowserFlicker, InALightPage) { measure(0); }

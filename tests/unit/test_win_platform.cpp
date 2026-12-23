@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include <map>
 #include "platform/win/focus/foreground_app.h"
 #include "platform/win/hook/key_translator.h"
 #include "platform/win/inject/win_injector.h"
@@ -26,15 +27,25 @@ TEST(InputBatch, EveryEventCarriesOurTag) {
 namespace {
 bool isUp(const INPUT& in) { return (in.ki.dwFlags & KEYEVENTF_KEYUP) != 0; }
 }
-TEST(InputBatch, TheFixedWordIsCompleteBeforeAnyKeyIsReleased) {
+TEST(InputBatch, LettersAreReleasedOnlyAfterTheWordIsComplete) {
     const auto b = buildInputBatch(replaceOp(2, L"he ", true), {}, kSpace);
-    ASSERT_EQ(b.size(), 2u + 2u + 1u + 1u + 2u); // deletions, letters, the real key, then the releases
-    for (size_t i = 0; i < b.size(); ++i) EXPECT_EQ(isUp(b[i]), i >= 5) << i;
-    EXPECT_EQ(b[0].ki.wVk, VK_BACK);
-    EXPECT_EQ(b[1].ki.wVk, VK_BACK);
-    EXPECT_EQ(b[2].ki.wScan, L'h');
-    EXPECT_EQ(b[3].ki.wScan, L'e');
-    EXPECT_EQ(b[4].ki.wVk, VK_SPACE);
+    ASSERT_EQ(b.size(), 2u * 2 + 2u + 1u + 2u); // deletions, letters, the real key, then the releases
+    EXPECT_EQ(b[4].ki.wScan, L'h');
+    EXPECT_EQ(b[5].ki.wScan, L'e');
+    EXPECT_EQ(b[6].ki.wVk, VK_SPACE);
+    for (size_t i = 4; i < b.size(); ++i) EXPECT_EQ(isUp(b[i]), i >= 7) << i;
+}
+TEST(InputBatch, NoKeyIsEverPressedTwiceWithoutARelease) { // Windows would merge the two into one
+    for (const wchar_t* text : {L"eel ", L"address ", L"aaa ", L"a "}) {
+        std::map<std::pair<WORD, WORD>, bool> held;
+        const auto batch = buildInputBatch(replaceOp(4, text, true), {}, kSpace);
+        for (const INPUT& in : batch) {
+            bool& down = held[{in.ki.wVk, in.ki.wScan}];
+            EXPECT_EQ(down, isUp(in));
+            down = !isUp(in);
+        }
+        for (const auto& [key, down] : held) EXPECT_EQ(down, key.first == VK_SPACE) << key.first << "/" << key.second;
+    }
 }
 TEST(InputBatch, OnlyTheRealKeyIsLeftDown) {
     // The user is still holding it, and their own release completes it.
@@ -48,16 +59,16 @@ TEST(InputBatch, OnlyTheRealKeyIsLeftDown) {
 }
 TEST(InputBatch, ShiftIsReleasedForTheEditAndRestoredBeforeTheKey) {
     const auto b = buildInputBatch(replaceOp(1, L"x?", true), {true, false}, {VK_OEM_2, 0x35, false});
-    ASSERT_EQ(b.size(), 7u); // Shift up, delete, x, Shift down, the real key, two releases
+    ASSERT_EQ(b.size(), 7u); // Shift up, Backspace, x, Shift down, the real key, release x
     EXPECT_EQ(b[0].ki.wVk, VK_LSHIFT);
     EXPECT_TRUE(isUp(b[0]));
-    EXPECT_EQ(b[3].ki.wVk, VK_LSHIFT);
-    EXPECT_FALSE(isUp(b[3]));
-    EXPECT_EQ(b[4].ki.wVk, VK_OEM_2);
+    EXPECT_EQ(b[4].ki.wVk, VK_LSHIFT);
+    EXPECT_FALSE(isUp(b[4]));
+    EXPECT_EQ(b[5].ki.wVk, VK_OEM_2);
 }
 TEST(InputBatch, UndoTypesPlainText) {
     const auto b = buildInputBatch(replaceOp(3, L"eh", false), {}, kSpace);
-    EXPECT_EQ(b.size(), 3u + 2u + 1u + 2u);
+    EXPECT_EQ(b.size(), 3u * 2 + 2u * 2);
     EXPECT_TRUE(b.back().ki.dwFlags & KEYEVENTF_UNICODE);
 }
 
