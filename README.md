@@ -1,9 +1,9 @@
-# Inline (macOS)
+# Inline (macOS & Windows)
 
 A high-performance, ultra-lightweight native macOS menu bar typing engine built with C++20, Qt6, and native macOS APIs (`CGEventTap`). **Inline** delivers instant typo correction, context-aware disambiguation, run-together word splitting, and inline **Ghost Text predictive continuations** with next-word and one-word completion modes—all running 100% on-device with zero telemetry and minimal memory footprint (<120 MB RAM active, ~0.0% idle CPU).
 
-> [!WARNING]
-> **Windows Build Status (Currently Unstable):** The native Windows port (`WH_KEYBOARD_LL`, `SendInput`) is maintained on the [**`windows-branch`**](https://github.com/LaxExe/Inline-MacOS-Win32Build/tree/windows-branch) and is **currently unstable and under active development**. For daily production typing, use the stable macOS build.
+> [!NOTE]
+> **Windows:** Inline runs on 64-bit Windows 10 (2004 or later) and Windows 11, from the same code as the Mac app. See [`WINDOWS.md`](WINDOWS.md). The installers are not code-signed yet, so Windows and macOS show a warning the first time.
 
 > [!NOTE]
 > **Ghost Writer / Ghost Text (Beta Feature):** Ghost Text predictions are currently an **experimental beta feature under testing** and are **turned off by default**. Due to varying accessibility API behavior across different hardware and macOS versions, Ghost Text will not work on all Macs. You can toggle it on in Settings > Ghost Text or via `Cmd + Option + Shift + G`.
@@ -42,7 +42,7 @@ A high-performance, ultra-lightweight native macOS menu bar typing engine built 
 Visit the official website to try the **Live Interactive Simulator** (running Inline's full 83,017-word and 243,342-bigram engine directly in your browser) or download the latest macOS release:
 - **Official Website & Architecture Walkthrough:** [**https://laxexe.github.io/Inline-MacOS-Win32Build/**](https://laxexe.github.io/Inline-MacOS-Win32Build/)
 - **Try the Live In-Browser Simulator:** [**https://laxexe.github.io/Inline-MacOS-Win32Build/#demo**](https://laxexe.github.io/Inline-MacOS-Win32Build/#demo)
-- **Direct macOS DMG Installer (v1.13):** [**Download `Inline-v1.13-macOS.dmg`**](https://github.com/LaxExe/Inline-MacOS-Win32Build/releases/download/v1.13/Inline-v1.13-macOS.dmg)
+- **Mac and Windows installers:** [**Latest release**](https://github.com/LaxExe/Inline-MacOS-Win32Build/releases/latest)
 
 ---
 
@@ -455,8 +455,8 @@ Inline-macOS-Win32/
 ```
 
 - **Branch Structure**:
-  - `mac-branch`: Primary macOS branch with full Apple Silicon & Intel optimizations.
-  - `windows-branch`: Native Windows implementation with Win32 hooks and UI Automation.
+  - `mac-branch`: The released code for both macOS and Windows.
+  - `windows-native`: Where changes to both apps are tested before they reach `mac-branch`.
   - `gh-pages`: Live interactive documentation and web demo.
 
 ---

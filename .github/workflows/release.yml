@@ -1,118 +1,81 @@
-name: Release macOS DMG
+name: Release
 
+# Pushing a tag like v1.14 builds both installers from that tag and publishes them together.
+# Running it by hand is a rehearsal: everything is built, nothing is published.
 on:
   push:
-    tags:
-      - 'v*'
+    tags: ['v*']
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  build-and-release:
-    name: Build macOS DMG & Publish Release
+  mac:
+    name: macOS disk image
     runs-on: macos-latest
-
+    timeout-minutes: 40
     steps:
-      - name: Checkout Code
-        uses: actions/checkout@v4
-        with:
-          submodules: recursive
-
-      - name: Install Build Dependencies
+      - uses: actions/checkout@v4
+        with: { submodules: recursive }
+      - name: Install build dependencies
         run: |
           brew install qt ninja
           echo "CMAKE_PREFIX_PATH=$(brew --prefix qt)" >> $GITHUB_ENV
           echo "$(brew --prefix qt)/bin" >> $GITHUB_PATH
-
-      - name: Build and Package DMG
+      - name: Build disk image
         run: |
           chmod +x tools/fetch_model.sh tools/create_dmg.sh
           ./tools/create_dmg.sh
+      - name: Test this build
+        run: |
+          cmake --build build_release
+          QT_QPA_PLATFORM=offscreen ctest --test-dir build_release --output-on-failure -j 4 --timeout 180
+      - uses: actions/upload-artifact@v4
+        with: { name: mac, path: dist/Inline-*.dmg, if-no-files-found: error }
 
-      - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+  windows:
+    name: Windows installer
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: recursive }
+      - uses: ilammy/msvc-dev-cmd@v1
+      - uses: jurplel/install-qt-action@v4
+        with: { version: '6.8.3', arch: win64_msvc2022_64, cache: true }
+      - name: Fetch pinned model and runtime
+        shell: bash
+        run: bash tools/fetch_model.sh
+      - name: Build
+        run: |
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build
+      - name: Package
+        shell: pwsh
+        run: ./tools/package_win.ps1 -BuildDir build
+      - name: Install it and type into it
+        shell: pwsh
+        run: ./tools/smoke_test_win.ps1 -BuildDir build
+      - uses: actions/upload-artifact@v4
+        with: { name: windows, path: dist/Inline-*-Windows-Setup.exe, if-no-files-found: error }
+
+  publish:
+    name: Publish
+    needs: [mac, windows]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: dist, merge-multiple: true }
+      - uses: softprops/action-gh-release@v2
         with:
-          name: "Inline ${{ github.ref_name }} (macOS)"
-          files: dist/Inline-*.dmg
-          draft: false
-          prerelease: false
-          generate_release_notes: true
-          body: |
-            ### Inline macOS Release ${{ github.ref_name }}
-            
-            Lightweight, instantaneous on-device autocorrect engine with macOS System Settings styling.
-
-            #### What's New in v1.13:
-            - **Polished Inline Settings & Light Mode Default**: Renamed window and tray menu from `System Settings` to `Inline Settings`, defaulted fresh installations to crisp Light Mode, synchronized native macOS `NSWindow` titlebar appearance across Light and Dark modes, and refined card/sidebar/badge colors throughout.
-            - **Inline Logo & Global Shortcuts Promoted to Top**: Added the vector Inline brand mark to the sidebar header and Typing Engine page header, and moved the `Add to Known Words` Global Shortcut card to the top of Typing Engine.
-            - **Smooth Native Dropdowns & Overlay Scrollbars**: Replaced chunky Qt scrollbars (with arrow boxes) and mismatched dropdown popup frames with slim macOS-style scrollbars, custom vector chevrons, and frameless theme-matched popup menus.
-            - **Interactive Excluded Apps with Toggles**: Automatically discovers installed and running macOS applications with native app icons, instant search, `All Apps` / `Excluded` / `Developer` filters, an `Add App...` picker, and per-app `Skip Autocorrect` and `Hide Ghost Text` toggle switches (plus a collapsible manual bundle ID editor).
-            - **Tag-Cloud Custom Vocabulary Manager**: Replaced the raw multi-line text box with a quick-add input bar, live search filter, word count pill, and removable word chips.
-
-            #### What's New in v1.12:
-            - **Domain, URL & Abbreviation-Aware Sentence Tracking**: Fixed `gmail.com` capitalizing `.Com` (alongside `index.html`, `main.cpp`, `v1.12`, `3.14`, `https://...`, `e.g.`, `i.e.`, `vs.`, `etc.`, and `...` ellipses) using a dedicated `SentenceTracker` state machine.
-            - **Automatic Proper-Noun Capitalization**: Automatically capitalizes days of the week (`monday` -> `Monday`), months (including context-aware `in may` -> `in May` without touching `I may`), all 50 US states, Canadian provinces/territories, major countries, cities, languages, and holidays (including common typos like `modnay`, `wendesday`, `califronia`, `feburary`).
-            - **Acronym, Brand & Name Protection**: Protects short ALL-CAPS acronyms (`IBM`, `BMO`, `RBC`, `CIBC`, `NASA`, stock tickers, airport codes), 250+ popular companies and products (`Cofactor`, `Ford`, `Nvidia`, `Shopify`, `Uber`, `Airbnb`, `MacBook`, `GitHub`, `YouTube`), CamelCase code identifiers (`useState`, `getUserName`), and mid-sentence human names (`Priya`, `Arjun`, `Lakshman`, etc.) from aggressive false corrections.
-            - **Context-Aware Short Forms, Possessives & Hyphens**: Stops `user id` -> `user I'd`, `feel ill` -> `feel I'll`, and `it lets` -> `it let's`; preserves `wfh`, `ooo`, `eod`, `q1`, `gpt4`, `sha256`, `co-op`, `on-device`, `Cofactor's`, `IBM's`; repairs `monday's` -> `Monday's`, `real-tiem` -> `real-time`, 3-letter sticky-shift (`THe` -> `The`), and inverted CapsLock (`hELLO` -> `Hello`).
-            - **Adaptive Session Undo Learning**: Undoing the same autocorrection twice in a session automatically suppresses that word for the rest of the session until buffer purge.
-
-            #### What's New in v1.11:
-            - **Feature-Stacked Tier-1 Autocorrect & Onboarding**: Added sticky-shift repair, key-bounce collapsing, misplaced-apostrophe fixes, QWERTY typo shape scoring, and streamlined onboarding walkthrough.
-
-            #### What's New in v1.10:
-            - **Unified Brand App Icon**: Updated `AppIcon.icns`, all PNG iconsets, favicons, and website SVG marks to match the refined dark squircle + baseline green dot icon from the macOS product demo video (while keeping the adaptive menu bar icon unchanged).
-
-            #### What's New in v1.9:
-            - **Draggable Onboarding & Ghost Text Beta Opt-In**: The frameless onboarding walkthrough can now be dragged smoothly anywhere on screen and includes an interactive opt-in toggle for Ghost Text Predictions (off by default, with an in-development notice).
-            - **Full-Document Context-Aware AI**: Expanded `SmolLM2-135M` context to 512 tokens (up to 1,500 chars from the active editor via Accessibility + rolling typed history) so Ghost Text actively predicts based on everything you wrote.
-            - **Multi-App Product Demo Video**: Added a native macOS Screen Studio–style demo video to the landing page.
-
-            #### What's New in v1.8:
-            - **Snappier Ghost Text & Website Parity**: Runs instant N-gram prediction before Accessibility caret queries, eliminates uninterruptible worker sleeps and stale-keystroke head-of-line blocking, reuses captured caret geometry for LLM completions, and renders overlay frames synchronously via `displayIfNeeded`.
-            - **Seamless Tab Chaining & Expanded Phrases**: Full parity with the Live Playground's curated multi-word phrases, 3-word context matching, loop-free bigram chaining, and immediate curated phrase chaining after Tab accept.
-            - **Ordinal & Numeric Token Protection**: Preserves English ordinals (`1st`, `2nd`, `3rd`, `4th`, `11th`, `21st`, `100th`, etc.), pure numbers, and common numeric units (`5pm`, `10px`, `100ms`, `16gb`, `4k`) without miscorrecting them.
-
-            #### What's New in v1.5:
-            - **Ghost Writer Off by Default (Including Upgrades)**: Ghost Text predictions are now turned off by default (`ghostTextEnabled = false`) for both fresh installations and users upgrading from v1.2/v1.3/v1.4. Users must explicitly enable Ghost Text in **System Settings > Ghost Text (Beta)**, via the menu bar item, or with `Cmd + Option + Shift + G`.
-            - **Tray & Hotkey Toggle Persistence**: Toggling Autocorrect, Sentence Capitalization, or Ghost Text from the menu bar or global shortcuts now persists immediately to `config.json`.
-            - **Web Simulator & Documentation Updates**: Includes the live in-browser C++20 autocorrect & bigram simulator on GitHub Pages.
-
-            #### What's New in v1.4:
-            - **Production Automated CI/CD Pipeline**: GitHub Actions workflow (`ci.yml`) runs full static validation, architecture zero-emoji enforcement, CTest 19-suite harness, codesign verification, and automated build artifact generation.
-            - **Ghost Writer Default State & Compatibility Status**: Ghost text predictions are disabled by default (`ghostTextEnabled = false`) and classified as an experimental beta feature under active testing that will not work on all Mac hardware and macOS configurations.
-            - **Cross-Platform Clarity**: Native Windows build on `windows-branch` explicitly marked as unstable alpha preview under active refactoring.
-            - **Revamped Architecture & Walkthrough Documentation**: Comprehensive, engineering-first technical walkthrough added to website and repository documentation covering all 7 pipeline stages.
-            - **Asset Bundling Safeguard**: Robust fallback handling in CMake for model bundling without blocking clean build environments.
-
-            #### What's New in v1.3:
-            - **Google Chrome & Web App Caret Tracking**: Resolved Chromium selection sync lag across web inputs, Google search, YouTube, Amazon, and web apps (`effectiveLoc` end-of-text range ladder). Ghost text follows typing in real-time with zero character overlap.
-            - **Universal Search Bar Baseline & Font Scaling**: Automatic vertical baseline centering and dynamic proportional font scaling (14–16pt) for web search bars and inputs, eliminating microscopic fonts and high container floating.
-            - **Seamless Tab Chaining**: Instant zero-latency sequential word completions without overlay flickering or synthetic key delays.
-            - **Strict Right-of-Caret Alignment & Forward Monotonicity**: Sub-millisecond type-through advance keeps suggestions locked strictly to the right of the blinking cursor bar.
-            - **Completed Word Leading Space Preservation**: Ensures smart spacing when completing words or chaining predictions so text never collides.
-            - **Crash Root-Cause Elimination & Concurrency Hardening**: Memory safety hardening across multi-threaded layout and accessibility tracking routines.
-            - **Ghost Text Predictive Writing**: Predicts the next few words immediately to the right of your cursor across native macOS apps, wraps cleanly to the focused text box's width, and inserts on `Tab`.
-            - **One Word Mode**: New setting allows autocompleting only the active word you are typing, or multi-word sentence continuations.
-            - **Hybrid On-Device AI Engine**: Combines sub-millisecond N-gram completions with a bundled `SmolLM2-135M (Q8_0)` neural model running locally in an isolated helper process (~15 ms latency on 2 Apple Silicon CPU threads, zero external app dependencies).
-            - **No Autocorrect on Enter**: Pressing Enter commits text untouched without modifying your words.
-            - **Single-Key Undo on Backspace**: Pressing Backspace right after an autocorrection instantly reverts to your raw input.
-            - **Menu Bar Dynamic Contrast**: Adaptive white vertical bar on dark/black menu bars; dark charcoal on light menu bars.
-            - **Modern System Settings GUI**: Redesigned System Settings dialog with authentic macOS styling, responsive card layout, custom vocabulary, and real-time live feed.
-            - **Redesigned Permissions Dialog**: Modern native macOS card interface with live status pills for Input Monitoring and Accessibility.
-            - **Slang & Tech Term Whitelist**: Native protection for chat acronyms (`gng`, `brb`, `ttyl`, `idk`, `ngl`, `tbh`) and developer jargon (`repo`, `pr`, `cli`, `sdk`, `api`, `async`).
-            - **Run-Together Word Splitting**: Intelligently splits concatenated words (`whenI` -> `when I`, `twowords` -> `two words`).
-
-            #### Installation:
-            Install via Terminal so macOS runs without Gatekeeper quarantine warnings:
-
-            **Homebrew:**
-            ```bash
-            brew install LaxExe/tap/inline
-            ```
-
-            **Or One-Line Installer:**
-            ```bash
-            curl -fsSL https://raw.githubusercontent.com/LaxExe/Inline-MacOS-Win32Build/mac-branch/install.sh | bash
-            ```
+          name: "Inline ${{ github.ref_name }} (macOS & Windows)"
+          files: |
+            dist/Inline-*.dmg
+            dist/Inline-*-Windows-Setup.exe
+          fail_on_unmatched_files: true
+          body_path: RELEASE_NOTES.md

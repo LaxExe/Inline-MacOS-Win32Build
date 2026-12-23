@@ -57,7 +57,7 @@ This file serves as the definitive reference for AI assistants working on this c
    git tag -a v1.6 -m "Release v1.6"
    git push origin v1.6
    ```
-4. GitHub Actions [`.github/workflows/release.yml`](.github/workflows/release.yml) automatically runs on Apple Silicon runners, builds the DMG, and publishes the release on GitHub.
+4. GitHub Actions [`.github/workflows/release.yml`](.github/workflows/release.yml) builds the Mac DMG and the Windows installer from the tag, tests both, and publishes them together with [`RELEASE_NOTES.md`](RELEASE_NOTES.md). Run the workflow by hand first: that is a rehearsal and publishes nothing.
 
 ### Local DMG Generation:
 ```bash
