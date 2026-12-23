@@ -10,6 +10,7 @@ find_library(SERVICEMANAGEMENT_FRAMEWORK ServiceManagement REQUIRED)
 find_library(IOKIT_FRAMEWORK IOKit REQUIRED)
 
 add_library(mac_platform_lib STATIC
+    app/mac_runtime.mm
     permissions.mm
     hook/synthetic_filter.cpp
     hook/tap_recovery.cpp

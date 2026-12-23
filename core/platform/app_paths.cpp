@@ -15,7 +15,11 @@ static std::string tempFallback() {
 }
 #endif
 
+// Tests and tools point this at a scratch folder so they can never touch the user's real settings.
+static std::string sandbox() { return envOr("INLINE_DATA_DIR", ""); }
+
 std::string appDataDirectory() {
+    if (const std::string dir = sandbox(); !dir.empty()) return dir;
 #ifdef _WIN32
     return envOr("APPDATA", tempFallback()) + "\\Inline";
 #else
@@ -24,6 +28,7 @@ std::string appDataDirectory() {
 }
 
 std::string appLogDirectory(const std::string& appName) {
+    if (const std::string dir = sandbox(); !dir.empty()) return dir + "/logs";
 #ifdef _WIN32
     return envOr("LOCALAPPDATA", tempFallback()) + "\\" + appName + "\\Logs";
 #else

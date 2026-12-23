@@ -7,6 +7,9 @@
 #include <fstream>
 #include "core/config/config_json.h"
 
+// Runs before anything reads the config, however this binary is started.
+static const bool kSandboxed = qputenv("INLINE_DATA_DIR", (QDir::tempPath() + "/inline_test_data").toLocal8Bit());
+
 TEST(SettingsBinding, AggressivenessSliderMapsToUnitRange) {
     EXPECT_FLOAT_EQ(sliderPositionToAggressiveness(0),   0.0f);
     EXPECT_FLOAT_EQ(sliderPositionToAggressiveness(100), 1.0f);

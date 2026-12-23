@@ -5,13 +5,28 @@
 #include <mutex>
 #include "core/config/keycode.h"
 
+// Apps are named by bundle identifier on macOS and by executable on Windows.
 inline std::vector<std::string> defaultGhostDisabledApps() {
+#ifdef _WIN32
+    return {"windowsterminal.exe", "cmd.exe", "powershell.exe", "pwsh.exe", "conhost.exe", "wezterm-gui.exe",
+            "alacritty.exe", "mintty.exe", "putty.exe"};
+#else
     return {
         "com.apple.Terminal",
         "com.googlecode.iterm2",
         "dev.warp.Warp-Stable",
         "com.mitchellh.ghostty"
     };
+#endif
+}
+
+inline std::vector<std::string> defaultDisabledApps() {
+#ifdef _WIN32
+    // These forward raw keys to another machine, which would receive the correction as garbage or twice.
+    return {"mstsc.exe", "msrdc.exe", "vmconnect.exe", "vmware.exe", "vmware-view.exe", "virtualboxvm.exe"};
+#else
+    return {};
+#endif
 }
 
 struct AppConfig {
@@ -38,7 +53,7 @@ struct AppConfig {
     bool  smartPredictionsEnabled = true;
     int   ghostAcceptMode = 0; // 0 = Whole suggestion, 1 = One word
     int   ghostStyle = 1;      // 0 = Subtle, 1 = Standard, 2 = High contrast
-    std::vector<std::string> disabledApps;      // on mac: bundle identifiers, e.g. "com.apple.Terminal"
+    std::vector<std::string> disabledApps = defaultDisabledApps();
     std::vector<std::string> ghostDisabledApps = defaultGhostDisabledApps();
     int   onboardingVersion = 3;
 };

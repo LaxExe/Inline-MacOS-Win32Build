@@ -20,6 +20,8 @@
 #define WINVER 0x0A00
 #endif
 #include <windows.h>
+#include <objbase.h> // WIN32_LEAN_AND_MEAN leaves COM out
+#include <ole2.h>
 #include <cstdint>
 #include <utility>
 

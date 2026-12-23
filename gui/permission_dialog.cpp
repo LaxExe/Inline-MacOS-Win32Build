@@ -3,9 +3,8 @@
 #include "core/config/config_json.h"
 #include "core/tier1/corrector.h"
 #include "core/reliability/privacy_logger.h"
-#if defined(__APPLE__) && !defined(BUILD_WINDOWS_PLATFORM)
-#include "platform/mac/permissions.h"
-#endif
+#include "gui/platform_text.h"
+#include "platform/platform_system.h"
 
 #include <QHBoxLayout>
 #include <QVBoxLayout>
@@ -304,15 +303,7 @@ QString PermissionDialog::currentShortcutString() const {
         std::lock_guard<std::mutex> lock(configMutex);
         hotkeyIdx = sharedConfig.addWordHotkeyIndex;
     }
-    switch (hotkeyIdx) {
-        case 1: return "⌘⌥⇧I";
-        case 2: return "⌘⇧D";
-        case 3: return "⌥⇧D";
-        case 4: return "⌃⌥D";
-        case 5: return "⌘⌥D";
-        case 0:
-        default: return "⌘⌥⇧D";
-    }
+    return ptext::shortLabel(ptext::addWordShortcut(hotkeyIdx));
 }
 
 PermissionDialog::PermissionDialog(QWidget* parent, int initialSlide) : QDialog(parent) {
@@ -329,9 +320,7 @@ PermissionDialog::PermissionDialog(QWidget* parent, int initialSlide) : QDialog(
         } else if (sharedConfig.appTheme == 2) {
             isDarkMode_ = true;  // Dark
         } else {
-#if defined(__APPLE__) && !defined(BUILD_WINDOWS_PLATFORM)
-            isDarkMode_ = isSystemInDarkMode();
-#endif
+            isDarkMode_ = isAppsThemeDark();
         }
     }
 
@@ -344,9 +333,7 @@ PermissionDialog::PermissionDialog(QWidget* parent, int initialSlide) : QDialog(
     connect(pollTimer_, &QTimer::timeout, this, &PermissionDialog::checkPermissions);
     pollTimer_->start(500);
 
-#if defined(__APPLE__) && !defined(BUILD_WINDOWS_PLATFORM)
     bringAppToFront();
-#endif
 }
 
 void PermissionDialog::setupUi() {
@@ -655,17 +642,7 @@ QWidget* PermissionDialog::createShortcutsSlide() {
         hotkeyIdx = sharedConfig.addWordHotkeyIndex;
     }
 
-    std::vector<QString> keys;
-    switch (hotkeyIdx) {
-        case 1: keys = {"⌘", "⌥", "⇧", "I"}; break;
-        case 2: keys = {"⌘", "⇧", "D"}; break;
-        case 3: keys = {"⌥", "⇧", "D"}; break;
-        case 4: keys = {"⌃", "⌥", "D"}; break;
-        case 5: keys = {"⌘", "⌥", "D"}; break;
-        case 0:
-        default: keys = {"⌘", "⌥", "⇧", "D"}; break;
-    }
-
+    const QStringList keys = ptext::keycaps(ptext::addWordShortcut(hotkeyIdx));
     for (const auto& k : keys) {
         r1->addWidget(makeKeycap(k));
     }
@@ -752,10 +729,10 @@ QWidget* PermissionDialog::createPermissionsSlide() {
     auto* imText = new QVBoxLayout();
     imText->setContentsMargins(0, 0, 0, 0);
     imText->setSpacing(3);
-    auto* imTitle = new QLabel(tr("Input Monitoring"), permCard);
+    auto* imTitle = new QLabel(QString(ptext::kKeyAccessTitle), permCard);
     imTitle->setObjectName("permRowTitle");
     imTitle->setMinimumHeight(18);
-    auto* imSub = new QLabel(tr("Required to detect typos when you press space in any app."), permCard);
+    auto* imSub = new QLabel(QString(ptext::kKeyAccessDetail), permCard);
     imSub->setObjectName("permRowSubtitle");
     imSub->setMinimumHeight(16);
     imText->addWidget(imTitle);
@@ -792,10 +769,10 @@ QWidget* PermissionDialog::createPermissionsSlide() {
     auto* axText = new QVBoxLayout();
     axText->setContentsMargins(0, 0, 0, 0);
     axText->setSpacing(3);
-    auto* axTitle = new QLabel(tr("Accessibility"), permCard);
+    auto* axTitle = new QLabel(QString(ptext::kTextAccessTitle), permCard);
     axTitle->setObjectName("permRowTitle");
     axTitle->setMinimumHeight(18);
-    auto* axSub = new QLabel(tr("Required to insert corrected words and capture selected text."), permCard);
+    auto* axSub = new QLabel(QString(ptext::kTextAccessDetail), permCard);
     axSub->setObjectName("permRowSubtitle");
     axSub->setMinimumHeight(16);
     axText->addWidget(axTitle);
@@ -860,7 +837,7 @@ QWidget* PermissionDialog::createPermissionsSlide() {
 
     auto* ghSub = new QLabel(
         tr("Context-aware AI completions that predict what comes next. "
-           "Still in active development and off by default — toggle anytime in Settings or the menu bar."),
+           "Still in active development and off by default — toggle anytime in Settings or the %1.").arg(ptext::kTray),
         ghostCard
     );
     ghSub->setObjectName("ghostCardSubtitle");
@@ -890,7 +867,7 @@ QWidget* PermissionDialog::createPermissionsSlide() {
     privTitle->setObjectName("privCardTitle");
     prLayout->addWidget(privTitle);
 
-    auto* privSub = new QLabel(tr("Inline runs entirely on your Mac. Zero network requests, zero telemetry, and your typing never leaves your device."), privCard);
+    auto* privSub = new QLabel(tr("Inline runs entirely on your %1. Zero network requests, zero telemetry, and your typing never leaves your device.").arg(ptext::kDevice), privCard);
     privSub->setObjectName("privCardSubtitle");
     privSub->setWordWrap(true);
     prLayout->addWidget(privSub);
@@ -1023,8 +1000,8 @@ void PermissionDialog::updateSlideHeader() {
             nextButton_->setText(tr("Continue"));
             break;
         case kPermissionsSlide:
-            titleLabel_->setText(tr("System permissions"));
-            descriptionLabel_->setText(tr("Grant required macOS permissions to enable autocorrection."));
+            titleLabel_->setText(QString(ptext::kPermissionsHeading));
+            descriptionLabel_->setText(QString(ptext::kPermissionsIntro));
             nextButton_->setText(areAllPermissionsGranted() ? tr("Finish Setup") : tr("Done"));
             break;
     }
@@ -1091,7 +1068,7 @@ void PermissionDialog::applyTheme() {
         "  border: 1px solid __LINE__;"
         "  border-radius: 16px;"
         "  color: __INK__;"
-        "  font-family: 'Geist', -apple-system, 'SF Pro Display', 'SF Pro Text', sans-serif;"
+        "  font-family: 'Geist', -apple-system, 'SF Pro Display', 'SF Pro Text', 'Segoe UI Variable Text', 'Segoe UI', sans-serif;"
         "}"
         "#siteHeaderBar {"
         "  background-color: __BG_PAGE__;"
@@ -1124,7 +1101,7 @@ void PermissionDialog::applyTheme() {
         "#headerPrivacyText {"
         "  background: transparent;"
         "  border: none;"
-        "  font-family: 'Geist Mono', 'SFMono-Regular', Menlo, monospace;"
+        "  font-family: 'Geist Mono', 'SFMono-Regular', Menlo, 'Cascadia Mono', Consolas, monospace;"
         "  font-size: 11px;"
         "  font-weight: 500;"
         "  color: __INK_SEC__;"
@@ -1154,7 +1131,7 @@ void PermissionDialog::applyTheme() {
         "  border-radius: 8px;"
         "}"
         "#typoBeforeLabel {"
-        "  font-family: 'Geist Mono', 'SFMono-Regular', Menlo, monospace;"
+        "  font-family: 'Geist Mono', 'SFMono-Regular', Menlo, 'Cascadia Mono', Consolas, monospace;"
         "  font-size: 12px;"
         "  font-weight: 500;"
         "  color: __INK_SEC__;"
@@ -1165,7 +1142,7 @@ void PermissionDialog::applyTheme() {
         "  color: __INK_SEC__;"
         "}"
         "#typoAfterLabel {"
-        "  font-family: 'Geist Mono', 'SFMono-Regular', Menlo, monospace;"
+        "  font-family: 'Geist Mono', 'SFMono-Regular', Menlo, 'Cascadia Mono', Consolas, monospace;"
         "  font-size: 12px;"
         "  font-weight: 700;"
         "  color: __GREEN__;"
@@ -1196,7 +1173,7 @@ void PermissionDialog::applyTheme() {
         "  border-radius: 4px;"
         "}"
         "#railMonoLabel {"
-        "  font-family: 'Geist Mono', 'SFMono-Regular', Menlo, monospace;"
+        "  font-family: 'Geist Mono', 'SFMono-Regular', Menlo, 'Cascadia Mono', Consolas, monospace;"
         "  font-size: 11px;"
         "  font-weight: 500;"
         "  color: __INK_SEC__;"
@@ -1230,7 +1207,7 @@ void PermissionDialog::applyTheme() {
         "  background-color: __PILL__;"
         "  border: 1px solid __LINE_STRONG__;"
         "  border-radius: 6px;"
-        "  font-family: 'Geist Mono', 'SFMono-Regular', Menlo, monospace;"
+        "  font-family: 'Geist Mono', 'SFMono-Regular', Menlo, 'Cascadia Mono', Consolas, monospace;"
         "  color: __INK__;"
         "  font-size: 11px;"
         "  font-weight: 600;"
@@ -1294,7 +1271,7 @@ void PermissionDialog::applyTheme() {
         "  background-color: __PILL__;"
         "  border: 1px solid __LINE_STRONG__;"
         "  border-radius: 11px;"
-        "  font-family: 'Geist Mono', 'SFMono-Regular', Menlo, monospace;"
+        "  font-family: 'Geist Mono', 'SFMono-Regular', Menlo, 'Cascadia Mono', Consolas, monospace;"
         "  color: __INK_SEC__;"
         "  font-size: 10px;"
         "  font-weight: 600;"
@@ -1386,34 +1363,34 @@ void PermissionDialog::checkPermissions() {
 
     if (imStatusLabel_ && imActionButton_) {
         if (im) {
-            imStatusLabel_->setText(tr("Granted"));
+            imStatusLabel_->setText(QString(ptext::kPermissionGood));
             imStatusLabel_->setStyleSheet(grantedStyle);
             imActionButton_->setVisible(false);
         } else {
-            imStatusLabel_->setText(tr("Required"));
+            imStatusLabel_->setText(QString(ptext::kPermissionBad));
             imStatusLabel_->setStyleSheet(requiredStyle);
-            imActionButton_->setVisible(true);
+            imActionButton_->setVisible(ptext::kHasPermissionPrompts);
         }
     }
 
     if (axStatusLabel_ && axActionButton_) {
         if (ax) {
-            axStatusLabel_->setText(tr("Granted"));
+            axStatusLabel_->setText(QString(ptext::kPermissionGood));
             axStatusLabel_->setStyleSheet(grantedStyle);
             axActionButton_->setVisible(false);
         } else {
-            axStatusLabel_->setText(tr("Required"));
+            axStatusLabel_->setText(QString(ptext::kPermissionBad));
             axStatusLabel_->setStyleSheet(requiredStyle);
-            axActionButton_->setVisible(true);
+            axActionButton_->setVisible(ptext::kHasPermissionPrompts);
         }
     }
 
     if (permNoteLabel_) {
         if (im && ax) {
-            permNoteLabel_->setText(tr("All permissions granted. Inline is active and ready to use."));
+            permNoteLabel_->setText(QString(ptext::kPermissionsOk));
             permNoteLabel_->setStyleSheet("color: #16A34A; font-weight: 600; font-size: 12px;");
         } else {
-            permNoteLabel_->setText(tr("Grant both permissions above to enable real-time autocorrection."));
+            permNoteLabel_->setText(QString(ptext::kPermissionsMissing));
             permNoteLabel_->setStyleSheet(isDarkMode_ ? "color: #A8A29E; font-size: 12px;" : "color: #78716C; font-size: 12px;");
         }
     }

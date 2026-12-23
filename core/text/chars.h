@@ -14,6 +14,8 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#else
+#include <xlocale.h>
 #endif
 
 namespace chars {
@@ -31,6 +33,13 @@ inline wchar_t mapCase(wchar_t c, DWORD flags) {
 }
 #endif
 
+#ifndef _WIN32
+inline locale_t utf8Locale() {
+    static const locale_t loc = newlocale(LC_CTYPE_MASK, "en_US.UTF-8", nullptr);
+    return loc;
+}
+#endif
+
 inline bool isDigit(wchar_t c) { return c >= L'0' && c <= L'9'; }
 
 inline bool isHexDigit(wchar_t c) {
@@ -42,7 +51,7 @@ inline bool isLower(wchar_t c) {
 #ifdef _WIN32
     return (type1(c) & C1_LOWER) != 0;
 #else
-    return std::iswlower(static_cast<wint_t>(c)) != 0;
+    return iswlower_l(static_cast<wint_t>(c), utf8Locale()) != 0;
 #endif
 }
 
@@ -51,7 +60,7 @@ inline bool isUpper(wchar_t c) {
 #ifdef _WIN32
     return (type1(c) & C1_UPPER) != 0;
 #else
-    return std::iswupper(static_cast<wint_t>(c)) != 0;
+    return iswupper_l(static_cast<wint_t>(c), utf8Locale()) != 0;
 #endif
 }
 
@@ -60,7 +69,7 @@ inline bool isAlpha(wchar_t c) {
 #ifdef _WIN32
     return (type1(c) & C1_ALPHA) != 0;
 #else
-    return std::iswalpha(static_cast<wint_t>(c)) != 0;
+    return iswalpha_l(static_cast<wint_t>(c), utf8Locale()) != 0;
 #endif
 }
 
@@ -71,7 +80,7 @@ inline wchar_t toLower(wchar_t c) {
 #ifdef _WIN32
     return mapCase(c, LCMAP_LOWERCASE);
 #else
-    return static_cast<wchar_t>(std::towlower(static_cast<wint_t>(c)));
+    return static_cast<wchar_t>(towlower_l(static_cast<wint_t>(c), utf8Locale()));
 #endif
 }
 
@@ -80,7 +89,7 @@ inline wchar_t toUpper(wchar_t c) {
 #ifdef _WIN32
     return mapCase(c, LCMAP_UPPERCASE);
 #else
-    return static_cast<wchar_t>(std::towupper(static_cast<wint_t>(c)));
+    return static_cast<wchar_t>(towupper_l(static_cast<wint_t>(c), utf8Locale()));
 #endif
 }
 

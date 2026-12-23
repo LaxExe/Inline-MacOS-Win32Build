@@ -10,11 +10,14 @@ LLAMA_DIR="$ROOT_DIR/third_party/llama.cpp"
 
 mkdir -p "$MODELS_DIR"
 
-# 1. Fetch llama.cpp (shallow clone if not already present)
+# 1. Fetch llama.cpp at a pinned commit, so every platform and every release runs identical inference code
+LLAMA_COMMIT="5047748f114564fcf271e6a648f60e2d2eae6264"
 if [ ! -f "$LLAMA_DIR/CMakeLists.txt" ]; then
-    echo "[fetch_model] Cloning llama.cpp into third_party/llama.cpp..."
-    rm -rf "$LLAMA_DIR"
-    git clone --depth 1 https://github.com/ggml-org/llama.cpp.git "$LLAMA_DIR"
+    echo "[fetch_model] Fetching llama.cpp ${LLAMA_COMMIT:0:12}..."
+    mkdir -p "$LLAMA_DIR"
+    git -C "$LLAMA_DIR" init -q
+    git -C "$LLAMA_DIR" fetch -q --depth 1 https://github.com/ggml-org/llama.cpp.git "$LLAMA_COMMIT"
+    git -C "$LLAMA_DIR" checkout -q FETCH_HEAD
 else
     echo "[fetch_model] llama.cpp already present."
 fi
@@ -47,10 +50,12 @@ if [ "${1:-}" = "--benchmark" ]; then
     fi
 fi
 
-# 4. Write model SHA-256 manifest and license files
-ACTIVE_MODEL="$MODELS_DIR/active_model.gguf"
-if [ ! -f "$ACTIVE_MODEL" ]; then
-    cp "$MODEL_135M" "$ACTIVE_MODEL"
+# 4. Refuse to ship anything but the exact model we tested
+MODEL_SHA="5a1395716f7913741cc51d98581b9b1228d80987a9f7d3664106742eb06bba83"
+if command -v shasum >/dev/null; then ACTUAL=$(shasum -a 256 "$MODEL_135M" | awk '{print $1}'); else ACTUAL=$(sha256sum "$MODEL_135M" | awk '{print $1}'); fi
+if [ "$ACTUAL" != "$MODEL_SHA" ]; then
+    echo "[fetch_model] Checksum mismatch for $MODEL_135M: $ACTUAL" >&2
+    exit 1
 fi
-shasum -a 256 "$ACTIVE_MODEL" | awk '{print $1}' > "$MODELS_DIR/model.sha256"
-echo "[fetch_model] Ready. Active model SHA-256: $(cat "$MODELS_DIR/model.sha256")"
+echo "$ACTUAL" > "$MODELS_DIR/model.sha256"
+echo "[fetch_model] Ready. Model SHA-256 verified."

@@ -26,7 +26,7 @@ jobs:
       - name: Configure
         run: cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DINLINE_BUILD_GUI=OFF
       - name: Build
-        run: cmake --build build
+        run: cmake --build build -- -k 0
       - name: Unit, fuzz and parity tests
         run: ctest --test-dir build --output-on-failure -j 4 --timeout 180 -E WindowsEndToEnd
       - name: Real keyboard hook against real windows
@@ -46,3 +46,45 @@ jobs:
             build/e2e.log
             build/golden_actual.tsv
             build/Testing/Temporary/LastTest.log
+
+  app:
+    name: App, installer and packaged typing test
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: recursive }
+      - uses: ilammy/msvc-dev-cmd@v1
+      - uses: jurplel/install-qt-action@v4
+        with: { version: '6.8.3', arch: win64_msvc2022_64, cache: true }
+      - uses: actions/cache@v4
+        with:
+          path: |
+            third_party/llama.cpp
+            third_party/models
+          key: model-${{ hashFiles('tools/fetch_model.sh') }}
+      - name: Fetch pinned model and runtime
+        shell: bash
+        run: bash tools/fetch_model.sh
+      - name: Configure
+        run: cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+      - name: Build
+        run: cmake --build build -- -k 0
+      - name: UI tests
+        run: ctest --test-dir build --output-on-failure -R "TrayState|SettingsBinding|HotkeyBlocklist" --timeout 90
+      - name: UI snapshots
+        run: build\gui\ui_snapshot.exe build\ui
+      - name: Package
+        shell: pwsh
+        run: ./tools/package_win.ps1 -BuildDir build
+      - name: Install silently and type into the installed app
+        shell: pwsh
+        run: ./tools/smoke_test_win.ps1 -BuildDir build
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: ui-snapshots, path: build/ui }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: smoke-logs, path: build/smoke }
+      - uses: actions/upload-artifact@v4
+        with: { name: Inline-Windows-Setup, path: dist/Inline-*-Windows-Setup.exe }

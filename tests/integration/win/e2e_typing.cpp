@@ -3,6 +3,8 @@
 #include <gtest/gtest.h>
 #include "platform/win/app/win_runtime.h"
 #include "tests/unit/engine_harness.h"
+#include "platform/win/focus/uia_text.h"
+#include <fstream>
 #include <iostream>
 #include <richedit.h>
 
@@ -58,6 +60,7 @@ struct E2E : ::testing::Test {
     static inline HWND target = nullptr;
     static inline PROCESS_INFORMATION proc = {};
     static inline int delayMs = 4;
+    static inline bool external = false; // the installed Inline.exe does the correcting
 
     static void SetUpTestSuite() {
         wchar_t self[1024];
@@ -70,6 +73,8 @@ struct E2E : ::testing::Test {
         for (int i = 0; i < 200 && !(target = FindWindowW(kTargetClass, nullptr)); ++i) Sleep(25);
         ASSERT_TRUE(target);
 
+        external = GetEnvironmentVariableW(L"INLINE_E2E_EXTERNAL", nullptr, 0) > 0;
+        if (external) return;
         rt = new WinRuntime();
         ASSERT_TRUE(rt->engine().loadDictionaries("dictionaries/frequency_dictionary_en_82_765.txt",
                                                   "dictionaries/frequency_bigramdictionary_en_243_342.txt"));
@@ -85,8 +90,10 @@ struct E2E : ::testing::Test {
     }
     void SetUp() override {
         delayMs = 4;
-        rt->engine().setConfig(AppConfig{});
-        rt->engine().requestClear();
+        if (rt) {
+            rt->engine().setConfig(AppConfig{});
+            rt->engine().requestClear();
+        }
         for (int i = 0; i < kFieldCount; ++i) SendMessageW(box(i), WM_SETTEXT, 0, reinterpret_cast<LPARAM>(L""));
     }
 
@@ -100,10 +107,11 @@ struct E2E : ::testing::Test {
             Sleep(50);
         }
         ASSERT_EQ(GetForegroundWindow(), target) << "no interactive desktop";
-        rt->engine().notifyCaretJump(CaretJump::Focus);
+        if (rt) rt->engine().notifyCaretJump(CaretJump::Focus);
         if (expectSafe) waitSafe();
     }
     static void waitSafe() {
+        if (!rt) { Sleep(400); return; }
         const ULONGLONG until = GetTickCount64() + 3000;
         while (rt->field().fieldSafety() != FieldSafety::Safe && GetTickCount64() < until) Sleep(2);
         ASSERT_EQ(rt->field().fieldSafety(), FieldSafety::Safe) << rt->field().describeForTest();
@@ -157,6 +165,65 @@ struct E2E : ::testing::Test {
             last = now;
         }
         return last;
+    }
+};
+
+// ----- real applications ------------------------------------------------------------------------------------
+
+// Text of whatever control has focus, read the way a screen reader would.
+std::wstring focusedText() {
+    std::wstring text;
+    std::thread([&] {
+        CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        {
+            UiaSession uia;
+            uia.open(1000);
+            if (auto el = uia.focusedElement()) {
+                ComPtr<IUIAutomationTextPattern> tp;
+                ComPtr<IUIAutomationTextRange> all;
+                el->GetCurrentPatternAs(UIA_TextPatternId, __uuidof(IUIAutomationTextPattern), tp.putVoid());
+                if (tp && SUCCEEDED(tp->get_DocumentRange(all.put()))) text = rangeText(all.get(), 4000);
+            }
+        }
+        CoUninitialize();
+    }).join();
+    while (!text.empty() && (text.back() == L'\r' || text.back() == L'\n')) text.pop_back();
+    return text;
+}
+
+struct RealApps : E2E {
+    PROCESS_INFORMATION app = {};
+    void launch(std::wstring cmd, const std::string& exe) {
+        STARTUPINFOW si = {};
+        si.cb = sizeof(si);
+        if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &app)) GTEST_SKIP() << "not installed";
+        for (int i = 0; i < 400; ++i) {
+            Sleep(50);
+            if (identifyWindow(GetForegroundWindow()).exe == exe) break;
+        }
+        if (identifyWindow(GetForegroundWindow()).exe != exe) GTEST_SKIP() << exe << " never came to the front";
+        Sleep(2500);
+    }
+    void TearDown() override {
+        if (!app.hProcess) return;
+        TerminateProcess(app.hProcess, 0);
+        CloseHandle(app.hProcess);
+        CloseHandle(app.hThread);
+    }
+    void exercise() {
+        if (rt) waitSafe();
+        type(L"I saw teh cat and recieved it. ok");
+        Sleep(400);
+        EXPECT_EQ(focusedText(), L"I saw the cat and received it. ok");
+        type(L" teh ");
+        tap(VK_BACK);
+        Sleep(400);
+        EXPECT_EQ(focusedText(), L"I saw the cat and received it. Ok teh");
+        for (int i = 0; i < 2; ++i) tap(VK_LEFT, KEYEVENTF_EXTENDEDKEY); // caret inside "teh"
+        if (rt) waitSafe();
+        type(L"r ");
+        Sleep(400);
+        EXPECT_EQ(focusedText(), L"I saw the cat and received it. Ok tr eh");
     }
 };
 
@@ -216,10 +283,10 @@ TEST_F(E2E, EnterNeverCorrects) {
 TEST_F(E2E, PasswordsAreNeverTouched) {
     focus(kPassword, false);
     Sleep(300);
-    EXPECT_EQ(rt->field().fieldSafety(), FieldSafety::Secure);
+    if (rt) EXPECT_EQ(rt->field().fieldSafety(), FieldSafety::Secure);
     type(L"teh recieve ");
     EXPECT_EQ(textOf(kPassword), L"teh recieve ");
-    EXPECT_TRUE(rt->engine().trackedTextForTest().empty());
+    if (rt) EXPECT_TRUE(rt->engine().trackedTextForTest().empty());
 }
 TEST_F(E2E, TypingIntoAPasswordBoxTheInstantItGetsFocus) {
     focus(kEdit);
@@ -273,6 +340,7 @@ TEST_F(E2E, SwitchingFieldsMidWord) {
     EXPECT_EQ(textOf(kEdit), L"receive ");
 }
 TEST_F(E2E, ExcludedAppIsLeftAlone) {
+    if (!rt) GTEST_SKIP();
     AppConfig cfg;
     cfg.disabledApps = {"e2e_typing.exe"};
     rt->engine().setConfig(cfg);
@@ -281,6 +349,7 @@ TEST_F(E2E, ExcludedAppIsLeftAlone) {
     EXPECT_EQ(textOf(kEdit), L"I saw teh ");
 }
 TEST_F(E2E, RecoversWhenWindowsDropsTheHook) {
+    if (!rt) GTEST_SKIP();
     focus(kEdit);
     rt->hook().removeForTest();
     Sleep(100);
@@ -293,6 +362,7 @@ TEST_F(E2E, RecoversWhenWindowsDropsTheHook) {
     EXPECT_EQ(textOf(kEdit), L"I saw teh and the ");
 }
 TEST_F(E2E, GlobalShortcutFiresAndDoesNotCountAsTyping) {
+    if (!rt) GTEST_SKIP();
     std::atomic<int> fired{0};
     const uint32_t id = rt->registerHotkey(KeyCode::K, Mod::Cmd | Mod::Option | Mod::Shift, [&] { ++fired; });
     ASSERT_NE(id, 0u);
@@ -307,6 +377,7 @@ TEST_F(E2E, GlobalShortcutFiresAndDoesNotCountAsTyping) {
     rt->unregisterHotkey(id);
 }
 TEST_F(E2E, SelectedTextCanBeReadAndReplaced) {
+    if (!rt) GTEST_SKIP();
     focus(kRich);
     type(L"ask zorbix now ");
     SendMessageW(box(kRich), EM_SETSEL, 4, 10);
@@ -353,12 +424,27 @@ TEST_F(E2E, SoakMatchesTheSimulatorExactly) {
 }
 
 TEST_F(E2E, HookStaysFarInsideTheTimeLimit) {
+    if (!rt) GTEST_SKIP();
     const auto s = rt->engine().stats();
     std::cout << "[ e2e ] corrections=" << s.corrections << " undos=" << s.undos << " leftAlone=" << s.skippedUnsafe
               << " refused=" << s.injectFailures << " hookEvents=" << rt->hook().eventCount()
               << " worstCallback=" << rt->hook().worstCallbackUs() << "us recoveries=" << rt->monitor().hookRecoveries() << "\n";
     EXPECT_LT(rt->hook().worstCallbackUs(), 150000);
     EXPECT_EQ(s.injectFailures, 0u);
+}
+
+TEST_F(RealApps, Edge) {
+    std::ofstream("e2e_page.html") << "<!doctype html><title>e2e</title><textarea autofocus spellcheck=false rows=8 cols=60></textarea>";
+    wchar_t cwd[1024];
+    GetCurrentDirectoryW(1024, cwd);
+    const std::wstring dir = cwd;
+    launch(L"\"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe\" --no-first-run --no-default-browser-check "
+           L"--disable-sync --user-data-dir=\"" + dir + L"\\edge-profile\" --app=\"file:///" + dir + L"/e2e_page.html\"", "msedge.exe");
+    if (!IsSkipped()) exercise();
+}
+TEST_F(RealApps, Notepad) {
+    launch(L"notepad.exe", "notepad.exe");
+    if (!IsSkipped()) exercise();
 }
 
 int main(int argc, char** argv) {

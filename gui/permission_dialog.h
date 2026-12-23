@@ -46,7 +46,7 @@ protected:
 
 private:
     bool isDark_ = false;
-    QString shortcutText_ = "⌘⌥⇧D";
+    QString shortcutText_;
 };
 
 // ============================================================================

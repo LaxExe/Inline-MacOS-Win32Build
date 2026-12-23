@@ -2,13 +2,8 @@
 #include "gui/settings_binding.h"
 #include "gui/permission_dialog.h"
 #include "core/config/config_json.h"
-#if defined(__APPLE__) && !defined(BUILD_WINDOWS_PLATFORM)
-#include "platform/mac/login/login_item.h"
-#include "platform/mac/permissions.h"
-#else
-#include "platform/win/login/login_item.h"
-#include "platform/win/permissions.h"
-#endif
+#include "gui/platform_text.h"
+#include "platform/platform_system.h"
 
 #include <QVBoxLayout>
 #include <QHBoxLayout>
@@ -32,6 +27,8 @@
 #include <filesystem>
 #include <fstream>
 #include <unordered_set>
+
+static bool isSandboxed() { return qEnvironmentVariableIsSet("INLINE_DATA_DIR"); }
 
 static bool isAncestorDarkTheme(const QWidget* w) {
     for (const QWidget* cur = w; cur; cur = cur->parentWidget()) {
@@ -521,11 +518,9 @@ void InlineComboBox::showPopup() {
 
     QComboBox::showPopup();
 
-#if defined(__APPLE__) && !defined(BUILD_WINDOWS_PLATFORM)
     if (view() && view()->window()) {
         setNativeWindowAppearance(reinterpret_cast<void*>(view()->window()->winId()), isDark);
     }
-#endif
 }
 
 // ============================================================================
@@ -727,9 +722,7 @@ SettingsDialog::SettingsDialog(QWidget* parent) : QDialog(parent) {
 
 void SettingsDialog::showEvent(QShowEvent* event) {
     QDialog::showEvent(event);
-#if defined(__APPLE__) && !defined(BUILD_WINDOWS_PLATFORM)
     setNativeWindowAppearance(reinterpret_cast<void*>(winId()), isDarkTheme_);
-#endif
 }
 
 void SettingsDialog::applyStatusBadgeStyle(QLabel* label, BadgeTone tone) {
@@ -782,22 +775,18 @@ void SettingsDialog::refreshDynamicBadgeStyles() {
 void SettingsDialog::applyTheme(ThemePreviewCard::ThemeMode mode) {
     currentTheme_ = mode;
     bool isDark = (mode == ThemePreviewCard::ThemeMode::Dark);
-#if defined(__APPLE__) && !defined(BUILD_WINDOWS_PLATFORM)
     if (mode == ThemePreviewCard::ThemeMode::System) {
-        isDark = isSystemInDarkMode();
+        isDark = isAppsThemeDark();
     }
-#endif
     isDarkTheme_ = isDark;
 
     if (systemThemeCard_) systemThemeCard_->setSelected(mode == ThemePreviewCard::ThemeMode::System);
     if (lightThemeCard_)  lightThemeCard_->setSelected(mode == ThemePreviewCard::ThemeMode::Light);
     if (darkThemeCard_)   darkThemeCard_->setSelected(mode == ThemePreviewCard::ThemeMode::Dark);
 
-#if defined(__APPLE__) && !defined(BUILD_WINDOWS_PLATFORM)
     if (testAttribute(Qt::WA_WState_Created)) {
         setNativeWindowAppearance(reinterpret_cast<void*>(winId()), isDark);
     }
-#endif
 
     // Refined Apple-inspired neutral palette (crisp depth in Light Mode, balanced charcoal in Dark Mode)
     const QString mainBg        = isDark ? "#141416" : "#F5F6F8";
@@ -1087,7 +1076,7 @@ void SettingsDialog::applyTheme(ThemePreviewCard::ThemeMode mode) {
         "#appRowBundleId {"
         "  font-size: 11px;"
         "  color: %3;"
-        "  font-family: Menlo, Monaco, monospace;"
+        "  font-family: 'Cascadia Mono', Consolas, Menlo, Monaco, monospace;"
         "}"
         "QPushButton#filterPill {"
         "  background-color: %4;"
@@ -1186,7 +1175,7 @@ void SettingsDialog::setupUi() {
     sidebarLayout->addWidget(sidebarList_, 1);
 
     // Footer caption at bottom of sidebar
-    auto* versionLabel = new QLabel(tr("Inline macOS • v1.13"), sidebarContainer);
+    auto* versionLabel = new QLabel(tr("Inline %1 \u2022 v1.13").arg(ptext::kPlatform), sidebarContainer);
     versionLabel->setStyleSheet("font-size: 11px; color: #9CA3AF; padding: 2px 6px; font-weight: 500;");
     sidebarLayout->addWidget(versionLabel);
 
@@ -1401,7 +1390,7 @@ QWidget* SettingsDialog::createGeneralPage() {
     launchAtLoginToggle_ = new ToggleSwitch(card1);
     launchAtLoginToggle_->setChecked(true);
     connect(launchAtLoginToggle_, &QAbstractButton::toggled, this, &SettingsDialog::saveToConfig);
-    card1Layout->addWidget(createSettingRow(IconType::Laptop, tr("Launch at login"), tr("Opens automatically in the menu bar every time you start your Mac."), launchAtLoginToggle_, false));
+    card1Layout->addWidget(createSettingRow(IconType::Laptop, tr("Launch at login"), tr("Opens automatically in the %1 every time you start your %2.").arg(ptext::kTray, ptext::kDevice), launchAtLoginToggle_, false));
 
     languageCombo_ = new InlineComboBox(card1);
     languageCombo_->addItem("English (US)");
@@ -1417,7 +1406,7 @@ QWidget* SettingsDialog::createGeneralPage() {
     masterEnabledToggle_ = new ToggleSwitch(card2);
     masterEnabledToggle_->setChecked(true);
     connect(masterEnabledToggle_, &QAbstractButton::toggled, this, &SettingsDialog::saveToConfig);
-    card2Layout->addWidget(createSettingRow(IconType::Bolt, tr("Autocorrect Engine"), tr("Instantly fix typos and misspellings across all native macOS apps."), masterEnabledToggle_, false));
+    card2Layout->addWidget(createSettingRow(IconType::Bolt, tr("Autocorrect Engine"), tr("Instantly fix typos and misspellings across all your %1 apps.").arg(ptext::kPlatform), masterEnabledToggle_, false));
 
     singleKeyUndoToggle_ = new ToggleSwitch(card2);
     singleKeyUndoToggle_->setChecked(true);
@@ -1489,12 +1478,9 @@ QWidget* SettingsDialog::createTypingEnginePage() {
     shortcutsCardLayout->setSpacing(0);
 
     addWordHotkeyCombo_ = new InlineComboBox(shortcutsCard);
-    addWordHotkeyCombo_->addItem("⌘⌥⇧D  (Cmd + Option + Shift + D)");
-    addWordHotkeyCombo_->addItem("⌘⌥⇧I  (Cmd + Option + Shift + I)");
-    addWordHotkeyCombo_->addItem("⌘⇧D  (Cmd + Shift + D)");
-    addWordHotkeyCombo_->addItem("⌥⇧D  (Option + Shift + D)");
-    addWordHotkeyCombo_->addItem("⌃⌥D  (Control + Option + D)");
-    addWordHotkeyCombo_->addItem("⌘⌥D  (Cmd + Option + D)");
+    for (int i = 0; i < ptext::kShortcutCount; ++i) {
+        addWordHotkeyCombo_->addItem(ptext::longLabel(ptext::addWordShortcut(i)));
+    }
     addWordHotkeyCombo_->setMinimumWidth(256);
     connect(addWordHotkeyCombo_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this]() {
         saveToConfig();
@@ -1650,7 +1636,7 @@ QWidget* SettingsDialog::createGhostTextPage() {
     ghostEnabledToggle_ = new ToggleSwitch(card1);
     ghostEnabledToggle_->setChecked(false);
     connect(ghostEnabledToggle_, &QAbstractButton::toggled, this, &SettingsDialog::saveToConfig);
-    card1Layout->addWidget(createSettingRow(IconType::GhostText, tr("Ghost Text Predictions (Beta)"), tr("Predicts the next words beside your cursor across native and browser apps (Cmd+Option+Shift+G)."), ghostEnabledToggle_, false));
+    card1Layout->addWidget(createSettingRow(IconType::GhostText, tr("Ghost Text Predictions (Beta)"), tr("Predicts the next words beside your cursor across native and browser apps. Experimental beta: it may not appear in every app on every %1.").arg(ptext::kDevice), ghostEnabledToggle_, false));
 
     acceptKeyCombo_ = new InlineComboBox(card1);
     acceptKeyCombo_->addItem(tr("Tab"));
@@ -1752,7 +1738,7 @@ QWidget* SettingsDialog::createAppearancePage() {
     cardRow->addStretch();
     themeLayout->addLayout(cardRow);
 
-    auto* themeSub = new QLabel(tr("Defaults to Light mode. Applies to Inline's settings and onboarding windows, while the menu bar icon adapts automatically to your macOS wallpaper."), themeCard);
+    auto* themeSub = new QLabel(tr("Defaults to Light mode. Applies to Inline's settings and onboarding windows, while the %1 icon adapts automatically to your %2 theme.").arg(ptext::kTray, ptext::kPlatform), themeCard);
     themeSub->setObjectName("settingRowSubtitle");
     themeSub->setWordWrap(true);
     themeSub->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
@@ -1995,11 +1981,10 @@ void SettingsDialog::rebuildVocabularyChips() {
     }
     if (vocabEmptyLabel_) {
         if (vocabularyWords_.isEmpty()) {
-            static const char* kShortLabels[] = {"⌘⌥⇧D", "⌘⌥⇧I", "⌘⇧D", "⌥⇧D", "⌃⌥D", "⌘⌥D"};
             int idx = addWordHotkeyCombo_ ? std::clamp(addWordHotkeyCombo_->currentIndex(), 0, 5) : 0;
             vocabEmptyLabel_->setText(
                 tr("No custom words added yet.\nType a word above, or highlight any word in any app and press %1.")
-                    .arg(QString::fromUtf8(kShortLabels[idx]))
+                    .arg(ptext::shortLabel(ptext::addWordShortcut(idx)))
             );
             vocabEmptyLabel_->setVisible(true);
             vocabChipsHost_->setVisible(false);
@@ -2047,7 +2032,7 @@ QWidget* SettingsDialog::createExcludedAppsPage() {
     searchRow->setSpacing(10);
 
     appSearchEdit_ = new QLineEdit(content);
-    appSearchEdit_->setPlaceholderText(tr("Search installed macOS apps..."));
+    appSearchEdit_->setPlaceholderText(tr("Search installed %1 apps...").arg(ptext::kPlatform));
     appSearchEdit_->setMinimumWidth(140);
     connect(appSearchEdit_, &QLineEdit::textChanged, this, [this]() {
         rebuildExcludedAppsRows();
@@ -2139,7 +2124,7 @@ QWidget* SettingsDialog::createExcludedAppsPage() {
 
     // Collapsible Advanced Manual Bundle IDs Drawer
     auto* drawerBar = new QHBoxLayout();
-    manualAppsToggleBtn_ = new QPushButton(tr("Show manual bundle identifiers"), content);
+    manualAppsToggleBtn_ = new QPushButton(tr("Show manual %1").arg(ptext::kAppIds), content);
     manualAppsToggleBtn_->setObjectName("subtleLinkBtn");
     manualAppsToggleBtn_->setCursor(Qt::PointingHandCursor);
     connect(manualAppsToggleBtn_, &QPushButton::clicked, this, [this]() {
@@ -2147,8 +2132,8 @@ QWidget* SettingsDialog::createExcludedAppsPage() {
         bool nextVisible = !manualAppsDrawer_->isVisible();
         manualAppsDrawer_->setVisible(nextVisible);
         manualAppsToggleBtn_->setText(nextVisible
-            ? tr("Hide manual bundle identifiers")
-            : tr("Show manual bundle identifiers"));
+            ? tr("Hide manual %1").arg(ptext::kAppIds)
+            : tr("Show manual %1").arg(ptext::kAppIds));
     });
     drawerBar->addWidget(manualAppsToggleBtn_);
     drawerBar->addStretch();
@@ -2160,12 +2145,12 @@ QWidget* SettingsDialog::createExcludedAppsPage() {
     drawerLayout->setContentsMargins(16, 14, 16, 14);
     drawerLayout->setSpacing(10);
 
-    auto* autoManualTitle = new QLabel(tr("Autocorrect Disabled Bundle IDs (one per line)"), manualAppsDrawer_);
+    auto* autoManualTitle = new QLabel(tr("Autocorrect Disabled %1 (one per line)").arg(ptext::kAppIdsTitle), manualAppsDrawer_);
     autoManualTitle->setObjectName("settingRowTitle");
     drawerLayout->addWidget(autoManualTitle);
 
     disabledAppsEdit_ = new QPlainTextEdit(manualAppsDrawer_);
-    disabledAppsEdit_->setPlaceholderText(tr("com.apple.Terminal\ncom.googlecode.iterm2\ncom.microsoft.VSCode"));
+    disabledAppsEdit_->setPlaceholderText(QString(ptext::kAppIdExamples));
     disabledAppsEdit_->setFixedHeight(86);
     connect(disabledAppsEdit_, &QPlainTextEdit::textChanged, this, [this]() {
         if (!isSyncingManualApps_ && !isLoadingConfig_) {
@@ -2174,12 +2159,12 @@ QWidget* SettingsDialog::createExcludedAppsPage() {
     });
     drawerLayout->addWidget(disabledAppsEdit_);
 
-    auto* ghostManualTitle = new QLabel(tr("Ghost Text Disabled Bundle IDs (one per line)"), manualAppsDrawer_);
+    auto* ghostManualTitle = new QLabel(tr("Ghost Text Disabled %1 (one per line)").arg(ptext::kAppIdsTitle), manualAppsDrawer_);
     ghostManualTitle->setObjectName("settingRowTitle");
     drawerLayout->addWidget(ghostManualTitle);
 
     ghostDisabledAppsEdit_ = new QPlainTextEdit(manualAppsDrawer_);
-    ghostDisabledAppsEdit_->setPlaceholderText(tr("com.apple.Terminal\ncom.googlecode.iterm2\ndev.warp.Warp-Stable\ncom.mitchellh.ghostty"));
+    ghostDisabledAppsEdit_->setPlaceholderText(QString(ptext::kGhostAppIdExamples));
     ghostDisabledAppsEdit_->setFixedHeight(86);
     connect(ghostDisabledAppsEdit_, &QPlainTextEdit::textChanged, this, [this]() {
         if (!isSyncingManualApps_ && !isLoadingConfig_) {
@@ -2211,7 +2196,6 @@ void SettingsDialog::updateAppFilterButtonStates() {
 
 void SettingsDialog::refreshInstalledAppsList() {
     discoveredApps_.clear();
-#if defined(__APPLE__) && !defined(BUILD_WINDOWS_PLATFORM)
     for (const auto& app : enumerateInstalledApps()) {
         AppListEntry entry;
         entry.displayName = QString::fromStdString(app.displayName);
@@ -2220,7 +2204,6 @@ void SettingsDialog::refreshInstalledAppsList() {
         entry.isDeveloperApp = app.isDeveloperApp;
         discoveredApps_.push_back(std::move(entry));
     }
-#endif
 }
 
 void SettingsDialog::setAppExcluded(const QString& bundleId, bool excludeAutocorrect, bool excludeGhostText) {
@@ -2237,13 +2220,17 @@ void SettingsDialog::setAppExcluded(const QString& bundleId, bool excludeAutocor
 void SettingsDialog::onBrowseAppToExclude() {
     QString selected = QFileDialog::getOpenFileName(
         this,
-        tr("Select macOS Application"),
+        tr("Select an Application"),
+#ifdef _WIN32
+        QString::fromLocal8Bit(qgetenv("ProgramFiles")),
+        tr("Applications (*.exe)")
+#else
         "/Applications",
         tr("Applications (*.app)")
+#endif
     );
     if (selected.isEmpty()) return;
 
-#if defined(__APPLE__) && !defined(BUILD_WINDOWS_PLATFORM)
     InstalledAppInfo info;
     if (resolveAppBundleInfo(selected.toStdString(), info)) {
         bool alreadyKnown = false;
@@ -2264,7 +2251,6 @@ void SettingsDialog::onBrowseAppToExclude() {
         bool ghostAlready = containsCaseInsensitive(ghostDisabledAppsList_, info.bundleId);
         setAppExcluded(QString::fromStdString(info.bundleId), true, ghostAlready);
     }
-#endif
 }
 
 void SettingsDialog::updateExcludedSummaryLabel() {
@@ -2345,7 +2331,8 @@ void SettingsDialog::rebuildExcludedAppsRows() {
         AppListEntry synth;
         synth.bundleId = QString::fromStdString(rawId);
         QStringList parts = synth.bundleId.split('.', Qt::SkipEmptyParts);
-        synth.displayName = parts.isEmpty() ? synth.bundleId : parts.last();
+        synth.displayName = parts.isEmpty() ? synth.bundleId
+                          : synth.bundleId.endsWith(".exe", Qt::CaseInsensitive) ? synth.bundleId.chopped(4) : parts.last();
         synth.isDeveloperApp = (low.find("terminal") != std::string::npos ||
                                 low.find("iterm") != std::string::npos ||
                                 low.find("warp") != std::string::npos ||
@@ -2392,7 +2379,7 @@ void SettingsDialog::rebuildExcludedAppsRows() {
         auto* emptyLbl = new QLabel(
             appFilterMode_ == AppFilterMode::Excluded
                 ? tr("No apps are currently excluded. Switch to 'All' or click 'Add App...' to choose apps.")
-                : tr("No matching macOS applications found."),
+                : tr("No matching applications found."),
             appListContainer_
         );
         emptyLbl->setObjectName("settingRowSubtitle");
@@ -2562,7 +2549,7 @@ QWidget* SettingsDialog::createPlaygroundPage() {
     liveLogEdit_->setMinimumHeight(190);
     liveLogEdit_->setLineWrapMode(QPlainTextEdit::WidgetWidth);
     liveLogEdit_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
-    liveLogEdit_->setStyleSheet("background-color: #111827; color: #4ADE80; font-family: Menlo, Monaco, monospace; font-size: 11.5px; border: 1px solid #1F2937; border-radius: 8px; padding: 10px;");
+    liveLogEdit_->setStyleSheet("background-color: #111827; color: #4ADE80; font-family: 'Cascadia Mono', Consolas, Menlo, Monaco, monospace; font-size: 11.5px; border: 1px solid #1F2937; border-radius: 8px; padding: 10px;");
     card2Layout->addWidget(liveLogEdit_, 1);
     layout->addWidget(card2, 1);
 
@@ -2582,7 +2569,7 @@ QWidget* SettingsDialog::createPermissionsPage() {
     header->setObjectName("pageHeader");
     layout->addWidget(header);
 
-    auto* sec1 = new QLabel(tr("SYSTEM PERMISSIONS"), content);
+    auto* sec1 = new QLabel(QString(ptext::kPermissionsSection), content);
     sec1->setObjectName("sectionHeader");
     layout->addWidget(sec1);
 
@@ -2601,7 +2588,7 @@ QWidget* SettingsDialog::createPermissionsPage() {
     connect(axActionBtn_, &QPushButton::clicked, this, &SettingsDialog::onOpenAccessibilitySettings);
     axRightLayout->addWidget(axStatusBadge_);
     axRightLayout->addWidget(axActionBtn_);
-    card1Layout->addWidget(createSettingRow(IconType::Accessibility, tr("Accessibility"), tr("Allows Inline to cleanly replace mistyped text inside active apps."), axRight, false));
+    card1Layout->addWidget(createSettingRow(IconType::Accessibility, QString(ptext::kTextAccessTitle), QString(ptext::kTextAccessDetail), axRight, false));
 
     auto* imRight = new QWidget();
     auto* imRightLayout = new QHBoxLayout(imRight);
@@ -2613,7 +2600,7 @@ QWidget* SettingsDialog::createPermissionsPage() {
     connect(imActionBtn_, &QPushButton::clicked, this, &SettingsDialog::onOpenInputMonitoringSettings);
     imRightLayout->addWidget(imStatusBadge_);
     imRightLayout->addWidget(imActionBtn_);
-    card1Layout->addWidget(createSettingRow(IconType::Keyboard, tr("Input Monitoring"), tr("Allows Inline to detect keystroke word boundaries locally on-device."), imRight, true));
+    card1Layout->addWidget(createSettingRow(IconType::Keyboard, QString(ptext::kKeyAccessTitle), QString(ptext::kKeyAccessDetail), imRight, true));
     layout->addWidget(card1);
 
     auto* sec2 = new QLabel(tr("ENGINE STATUS"), content);
@@ -2626,7 +2613,7 @@ QWidget* SettingsDialog::createPermissionsPage() {
     card2Layout->setSpacing(0);
 
     engineStatusBadge_ = new QLabel(tr("Active"), card2);
-    card2Layout->addWidget(createSettingRow(IconType::Activity, tr("Background Event Hook"), tr("Native macOS CGEventTap pipeline state."), engineStatusBadge_, false));
+    card2Layout->addWidget(createSettingRow(IconType::Activity, tr("Background Event Hook"), QString(ptext::kHookDescription), engineStatusBadge_, false));
 
     dictCountBadge_ = new QLabel(tr("82,946 terms"), card2);
     card2Layout->addWidget(createSettingRow(IconType::Database, tr("Active Dictionary"), tr("Total indexed unigrams and contextual bigrams in memory."), dictCountBadge_, false));
@@ -2640,34 +2627,28 @@ QWidget* SettingsDialog::createPermissionsPage() {
 }
 
 void SettingsDialog::onOpenAccessibilitySettings() {
-#if defined(__APPLE__) && !defined(BUILD_WINDOWS_PLATFORM)
     openAccessibilitySettings();
-#endif
 }
 
 void SettingsDialog::onOpenInputMonitoringSettings() {
-#if defined(__APPLE__) && !defined(BUILD_WINDOWS_PLATFORM)
     openInputMonitoringSettings();
-#endif
 }
 
 void SettingsDialog::refreshPermissions() {
-#if defined(__APPLE__) && !defined(BUILD_WINDOWS_PLATFORM)
     axGranted_ = checkAccessibilityPermission(false);
     imGranted_ = checkInputMonitoringPermission();
 
     if (axStatusBadge_) {
-        axStatusBadge_->setText(axGranted_ ? tr("Granted") : tr("Missing"));
+        axStatusBadge_->setText(axGranted_ ? QString(ptext::kPermissionGood) : QString(ptext::kPermissionBad));
         applyStatusBadgeStyle(axStatusBadge_, axGranted_ ? BadgeTone::Success : BadgeTone::Danger);
     }
-    if (axActionBtn_) axActionBtn_->setVisible(!axGranted_);
+    if (axActionBtn_) axActionBtn_->setVisible(!axGranted_ && ptext::kHasPermissionPrompts);
 
     if (imStatusBadge_) {
-        imStatusBadge_->setText(imGranted_ ? tr("Granted") : tr("Missing"));
+        imStatusBadge_->setText(imGranted_ ? QString(ptext::kPermissionGood) : QString(ptext::kPermissionBad));
         applyStatusBadgeStyle(imStatusBadge_, imGranted_ ? BadgeTone::Success : BadgeTone::Danger);
     }
-    if (imActionBtn_) imActionBtn_->setVisible(!imGranted_);
-#endif
+    if (imActionBtn_) imActionBtn_->setVisible(!imGranted_ && ptext::kHasPermissionPrompts);
 }
 
 void SettingsDialog::openWizard() {
@@ -2751,11 +2732,9 @@ void SettingsDialog::loadFromConfig() {
         cfg = sharedConfig;
     }
 
-#if defined(__APPLE__) && !defined(BUILD_WINDOWS_PLATFORM)
-    if (cfg.launchAtLogin && !isLaunchAtLoginEnabled()) {
+    if (!isSandboxed() && cfg.launchAtLogin && !isLaunchAtLoginEnabled()) {
         setLaunchAtLogin(true);
     }
-#endif
 
     if (masterEnabledToggle_) masterEnabledToggle_->setChecked(cfg.masterEnabled);
     if (launchAtLoginToggle_) launchAtLoginToggle_->setChecked(cfg.launchAtLogin);
@@ -2845,9 +2824,7 @@ void SettingsDialog::saveToConfig() {
     cfg.disabledApps = disabledAppsList_;
     cfg.ghostDisabledApps = ghostDisabledAppsList_;
 
-#if defined(__APPLE__) && !defined(BUILD_WINDOWS_PLATFORM)
-    setLaunchAtLogin(cfg.launchAtLogin);
-#endif
+    if (!isSandboxed()) setLaunchAtLogin(cfg.launchAtLogin);
 
     {
         std::lock_guard<std::mutex> lock(configMutex);
