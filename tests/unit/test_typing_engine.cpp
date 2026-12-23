@@ -153,6 +153,26 @@ TEST_F(Typing, SlowProbeMeansNoEditRatherThanAGuess) {
     EXPECT_EQ(h.text(), L"my world the ");
 }
 
+// --- Leaving correct words alone ------------------------------------------------------------------------------
+
+TEST_F(Typing, NamesBrandsAndModernWordsAreLeftAlone) {
+    for (const wchar_t* w : {L"nasa", L"usa", L"dvd", L"selfie", L"hashtag", L"ebook", L"bitcoin", L"smartwatch", L"photoshop",
+                             L"anjali", L"sanjay", L"zhou", L"jayden", L"mohammed", L"sharma", L"biryani", L"poutine", L"lockdown"}) {
+        SetUp();
+        h.type(std::wstring(L"so ") + w + L" ");
+        EXPECT_EQ(h.text(), std::wstring(L"So ") + w + L" ");
+    }
+}
+TEST_F(Typing, ProtectedWordsAreNeverOfferedAsCorrections) {
+    for (const auto& [typed, want] : std::vector<std::pair<std::wstring, std::wstring>>{
+             {L"teh", L"the"}, {L"adn", L"and"}, {L"taht", L"that"}, {L"wich", L"which"}, {L"yuo", L"you"}, {L"jsut", L"just"},
+             {L"thsi", L"this"}, {L"becuase", L"because"}, {L"freind", L"friend"}, {L"peopel", L"people"}, {L"waht", L"what"}}) {
+        SetUp();
+        h.type(L"so " + typed + L" ");
+        EXPECT_EQ(h.text(), L"So " + want + L" ");
+    }
+}
+
 // --- Safety ------------------------------------------------------------------------------------------------
 
 TEST_F(Typing, NeverTouchesOrRemembersPasswords) {
@@ -275,6 +295,7 @@ TEST_P(TypingFuzz, NeverDamagesTextItShouldNotTouch) {
     static SymSpellDict dict;
     dict.loadDictionary("dictionaries/frequency_dictionary_en_82_765.txt");
     dict.loadBigramDictionary("dictionaries/frequency_bigramdictionary_en_243_342.txt");
+    dict.loadDictionary("dictionaries/modern_words_en.txt");
     const AppConfig cfg;
     uint64_t keys = 0, corrected = 0, undone = 0;
 

@@ -16,6 +16,7 @@ GhostLayoutResult computeGhostLayout(
 ) {
     GhostLayoutResult res;
     res.styleMode = styleMode;
+    res.displayScale = geom.displayScale;
     res.textColorRGBA = geom.textColorRGBA;
     if (suggestion.empty()) return res;
 

@@ -28,6 +28,12 @@
 #include <fstream>
 #include <unordered_set>
 
+// Headless Qt platforms hand out ids that are not real windows.
+static void applyTitleBarTheme(WId id, bool dark) {
+    const QString platform = QGuiApplication::platformName();
+    if (platform == "cocoa" || platform == "windows") setNativeWindowAppearance(reinterpret_cast<void*>(id), dark);
+}
+
 static bool isSandboxed() { return qEnvironmentVariableIsSet("INLINE_DATA_DIR"); }
 
 static bool isAncestorDarkTheme(const QWidget* w) {
@@ -519,7 +525,7 @@ void InlineComboBox::showPopup() {
     QComboBox::showPopup();
 
     if (view() && view()->window()) {
-        setNativeWindowAppearance(reinterpret_cast<void*>(view()->window()->winId()), isDark);
+        applyTitleBarTheme(view()->window()->winId(), isDark);
     }
 }
 
@@ -722,7 +728,7 @@ SettingsDialog::SettingsDialog(QWidget* parent) : QDialog(parent) {
 
 void SettingsDialog::showEvent(QShowEvent* event) {
     QDialog::showEvent(event);
-    setNativeWindowAppearance(reinterpret_cast<void*>(winId()), isDarkTheme_);
+    applyTitleBarTheme(winId(), isDarkTheme_);
 }
 
 void SettingsDialog::applyStatusBadgeStyle(QLabel* label, BadgeTone tone) {
@@ -785,7 +791,7 @@ void SettingsDialog::applyTheme(ThemePreviewCard::ThemeMode mode) {
     if (darkThemeCard_)   darkThemeCard_->setSelected(mode == ThemePreviewCard::ThemeMode::Dark);
 
     if (testAttribute(Qt::WA_WState_Created)) {
-        setNativeWindowAppearance(reinterpret_cast<void*>(winId()), isDark);
+        applyTitleBarTheme(winId(), isDark);
     }
 
     // Refined Apple-inspired neutral palette (crisp depth in Light Mode, balanced charcoal in Dark Mode)

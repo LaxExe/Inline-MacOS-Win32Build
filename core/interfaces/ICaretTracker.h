@@ -26,6 +26,7 @@ struct CaretGeometry {
     std::wstring textTail;        // recent text before the caret (up to 160 chars for sync/layout)
     std::wstring documentContext; // fuller document text before the caret (up to 1500 chars for AI context)
     int pid = 0;
+    double displayScale = 1.0;    // physical pixels per unit used above (1.0 on macOS)
 };
 
 class ICaretTracker {

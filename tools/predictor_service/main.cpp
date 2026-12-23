@@ -1,57 +1,71 @@
 #include "core/predict/llm_predictor.h"
-#include <unistd.h>
-#include <poll.h>
+#include "core/predict/predictor_protocol.h"
 #include <cstdint>
 #include <cstring>
 #include <string>
 #include <vector>
 #include <filesystem>
 
-#ifdef __APPLE__
+#ifdef _WIN32
+#include "platform/win/win_common.h"
+#else
+#include <poll.h>
 #include <pthread/qos.h>
+#include <unistd.h>
 #endif
 
-#pragma pack(push, 1)
-struct PredictorRequestHeader {
-    uint32_t magic = 0x494E4C50; // 'INLP'
-    uint8_t op = 1;              // 1 = Predict, 2 = Warmup, 3 = Shutdown
-    uint8_t maxWords = 3;
-    uint16_t reserved = 0;
-    uint64_t generation = 0;
-    uint32_t contextLen = 0;
-    uint32_t partialLen = 0;
-};
+using namespace predictor_protocol;
 
-struct PredictorResponseHeader {
-    uint32_t magic = 0x494E4C52; // 'INLR'
-    uint64_t generation = 0;
-    int64_t latencyUs = 0;
-    float confidence = 0.0f;
-    uint32_t textLen = 0;
-};
-#pragma pack(pop)
-
-static bool readExact(int fd, void* buf, size_t len) {
-    uint8_t* p = static_cast<uint8_t*>(buf);
-    size_t got = 0;
-    while (got < len) {
-        ssize_t n = ::read(fd, p + got, len - got);
-        if (n <= 0) return false;
-        got += static_cast<size_t>(n);
+// Byte channel to the parent: anonymous pipes on macOS, one duplex named pipe on Windows. Windows must not go
+// through C stdio here, because text mode would rewrite any 0x0A byte and corrupt the frames.
+#ifdef _WIN32
+static bool readExact(void* buf, size_t len) {
+    auto* p = static_cast<uint8_t*>(buf);
+    for (DWORD n = 0; len > 0; p += n, len -= n) {
+        if (!ReadFile(GetStdHandle(STD_INPUT_HANDLE), p, static_cast<DWORD>(len), &n, nullptr) || n == 0) return false;
     }
     return true;
 }
-
-static bool writeExact(int fd, const void* buf, size_t len) {
-    const uint8_t* p = static_cast<const uint8_t*>(buf);
-    size_t sent = 0;
-    while (sent < len) {
-        ssize_t n = ::write(fd, p + sent, len - sent);
-        if (n <= 0) return false;
-        sent += static_cast<size_t>(n);
+static bool writeExact(const void* buf, size_t len) {
+    const auto* p = static_cast<const uint8_t*>(buf);
+    for (DWORD n = 0; len > 0; p += n, len -= n) {
+        if (!WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), p, static_cast<DWORD>(len), &n, nullptr) || n == 0) return false;
     }
     return true;
 }
+static bool waitForRequest(int timeoutMs) {
+    for (int waited = 0; waited < timeoutMs;) {
+        DWORD available = 0;
+        if (!PeekNamedPipe(GetStdHandle(STD_INPUT_HANDLE), nullptr, 0, nullptr, &available, nullptr)) return false;
+        if (available > 0) return true;
+        const int nap = waited < 2000 ? 2 : 15; // stay responsive while typing, near-zero CPU when idle
+        Sleep(static_cast<DWORD>(nap));
+        waited += nap;
+    }
+    return false;
+}
+#else
+static bool readExact(void* buf, size_t len) {
+    auto* p = static_cast<uint8_t*>(buf);
+    for (ssize_t n = 0; len > 0; p += n, len -= static_cast<size_t>(n)) {
+        n = ::read(STDIN_FILENO, p, len);
+        if (n <= 0) return false;
+    }
+    return true;
+}
+static bool writeExact(const void* buf, size_t len) {
+    const auto* p = static_cast<const uint8_t*>(buf);
+    for (ssize_t n = 0; len > 0; p += n, len -= static_cast<size_t>(n)) {
+        n = ::write(STDOUT_FILENO, p, len);
+        if (n <= 0) return false;
+    }
+    return true;
+}
+static bool waitForRequest(int timeoutMs) {
+    struct pollfd pfd = {STDIN_FILENO, POLLIN, 0};
+    return ::poll(&pfd, 1, timeoutMs) > 0 && (pfd.revents & POLLIN);
+}
+#endif
 
 int main(int argc, char* argv[]) {
 #ifdef __APPLE__
@@ -78,42 +92,30 @@ int main(int argc, char* argv[]) {
     constexpr int kIdleTimeoutMs = 10 * 60 * 1000;
 
     while (true) {
-        struct pollfd pfd;
-        pfd.fd = STDIN_FILENO;
-        pfd.events = POLLIN;
-        pfd.revents = 0;
+        if (!waitForRequest(kIdleTimeoutMs)) break; // idle for ten minutes, or the parent is gone
 
-        int pr = ::poll(&pfd, 1, kIdleTimeoutMs);
-        if (pr <= 0) {
-            // Timeout (10 min idle) or poll error -> exit cleanly
+        RequestHeader req;
+        if (!readExact(&req, sizeof(req))) {
             break;
         }
-        if ((pfd.revents & (POLLHUP | POLLERR | POLLNVAL)) && !(pfd.revents & POLLIN)) {
-            break;
-        }
-
-        PredictorRequestHeader req;
-        if (!readExact(STDIN_FILENO, &req, sizeof(req))) {
-            break;
-        }
-        if (req.magic != 0x494E4C50 || req.contextLen > 4096 || req.partialLen > 256) {
+        if (req.magic != kRequestMagic || req.contextLen > kMaxContextBytes || req.partialLen > kMaxPartialBytes) {
             break;
         }
 
         std::string context(req.contextLen, '\0');
         std::string partial(req.partialLen, '\0');
-        if (req.contextLen > 0 && !readExact(STDIN_FILENO, context.data(), req.contextLen)) break;
-        if (req.partialLen > 0 && !readExact(STDIN_FILENO, partial.data(), req.partialLen)) break;
+        if (req.contextLen > 0 && !readExact(context.data(), req.contextLen)) break;
+        if (req.partialLen > 0 && !readExact(partial.data(), req.partialLen)) break;
 
-        if (req.op == 3) { // Shutdown
+        if (req.op == kShutdown) { // Shutdown
             break;
         }
 
-        PredictorResponseHeader resp;
+        ResponseHeader resp;
         resp.generation = req.generation;
         std::string outUTF8;
 
-        if (req.op == 1) {
+        if (req.op == kPredict) {
             PredictionResult r = predictor.predict(context, partial, std::max<int>(1, req.maxWords), 0.06f);
             resp.latencyUs = r.latencyUs;
             resp.confidence = static_cast<float>(r.confidence);
@@ -121,8 +123,8 @@ int main(int argc, char* argv[]) {
         }
 
         resp.textLen = static_cast<uint32_t>(outUTF8.size());
-        if (!writeExact(STDOUT_FILENO, &resp, sizeof(resp))) break;
-        if (!outUTF8.empty() && !writeExact(STDOUT_FILENO, outUTF8.data(), outUTF8.size())) break;
+        if (!writeExact(&resp, sizeof(resp))) break;
+        if (!outUTF8.empty() && !writeExact(outUTF8.data(), outUTF8.size())) break;
     }
 
     predictor.unload();

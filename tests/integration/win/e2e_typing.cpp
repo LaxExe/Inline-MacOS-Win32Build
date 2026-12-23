@@ -12,6 +12,7 @@ namespace {
 
 constexpr wchar_t kTargetClass[] = L"InlineE2ETarget";
 constexpr UINT kMsgFocus = WM_APP + 10; // wParam = field index
+constexpr UINT kMsgReveal = WM_APP + 11; // copy a field into the window title; Windows hides passwords from other processes
 enum Field { kEdit = 0, kRich = 1, kPassword = 2, kMultiline = 3, kFieldCount = 4 };
 
 // ----- target process ---------------------------------------------------------------------------------------
@@ -20,6 +21,12 @@ LRESULT CALLBACK targetProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == kMsgFocus) {
         SetForegroundWindow(w);
         SetFocus(GetDlgItem(w, 100 + static_cast<int>(wp)));
+        return 1;
+    }
+    if (msg == kMsgReveal) {
+        wchar_t text[2048] = {};
+        GetWindowTextW(GetDlgItem(w, 100 + static_cast<int>(wp)), text, 2048);
+        SetWindowTextW(w, text);
         return 1;
     }
     if (msg == WM_DESTROY) { PostQuitMessage(0); return 0; }
@@ -154,6 +161,13 @@ struct E2E : ::testing::Test {
         SendInput(2, in, sizeof(INPUT));
         Sleep(30);
     }
+    static std::wstring passwordText() {
+        Sleep(200);
+        SendMessageW(target, kMsgReveal, kPassword, 0);
+        wchar_t title[2048] = {};
+        GetWindowTextW(target, title, 2048);
+        return title;
+    }
     static std::wstring textOf(int field) {
         std::wstring last;
         for (int stable = 0, i = 0; stable < 4 && i < 200; ++i) {
@@ -262,7 +276,7 @@ TEST_F(E2E, RightShiftIsHandledToo) {
 TEST_F(E2E, CapsLockTypingIsUnderstood) {
     focus(kEdit);
     tap(VK_CAPITAL);
-    type(L"NASA TEH ");
+    type(L"nasa teh "); // Caps Lock on, no Shift
     tap(VK_CAPITAL);
     EXPECT_EQ(textOf(kEdit), L"NASA THE ");
 }
@@ -285,7 +299,7 @@ TEST_F(E2E, PasswordsAreNeverTouched) {
     Sleep(300);
     if (rt) EXPECT_EQ(rt->field().fieldSafety(), FieldSafety::Secure);
     type(L"teh recieve ");
-    EXPECT_EQ(textOf(kPassword), L"teh recieve ");
+    EXPECT_EQ(passwordText(), L"teh recieve ");
     if (rt) EXPECT_TRUE(rt->engine().trackedTextForTest().empty());
 }
 TEST_F(E2E, TypingIntoAPasswordBoxTheInstantItGetsFocus) {
@@ -294,7 +308,7 @@ TEST_F(E2E, TypingIntoAPasswordBoxTheInstantItGetsFocus) {
     SendMessageW(target, kMsgFocus, kPassword, 0);
     delayMs = 0;
     type(L"teh recieve teh ");
-    EXPECT_EQ(textOf(kPassword), L"teh recieve teh ");
+    EXPECT_EQ(passwordText(), L"teh recieve teh ");
 }
 TEST_F(E2E, ClickingIntoAWordNeverCorruptsIt) {
     focus(kRich);
@@ -378,6 +392,9 @@ TEST_F(E2E, GlobalShortcutFiresAndDoesNotCountAsTyping) {
 }
 TEST_F(E2E, SelectedTextCanBeReadAndReplaced) {
     if (!rt) GTEST_SKIP();
+    AppConfig cfg;
+    cfg.ignoreWords = {"zorbix"};
+    rt->engine().setConfig(cfg);
     focus(kRich);
     type(L"ask zorbix now ");
     SendMessageW(box(kRich), EM_SETSEL, 4, 10);
@@ -417,6 +434,8 @@ TEST_F(E2E, SoakMatchesTheSimulatorExactly) {
         const int field = round % 2 ? kRich : kEdit;
         delayMs = round < 4 ? 0 : 2;
         SendMessageW(box(field), WM_SETTEXT, 0, reinterpret_cast<LPARAM>(L""));
+        if (rt) rt->engine().requestClear(); // forget words rejected in earlier rounds, as the simulator does
+        else if (round > 0) break;
         focus(field);
         type(script);
         EXPECT_EQ(textOf(field), sim.text()) << "round " << round;
@@ -431,6 +450,116 @@ TEST_F(E2E, HookStaysFarInsideTheTimeLimit) {
               << " worstCallback=" << rt->hook().worstCallbackUs() << "us recoveries=" << rt->monitor().hookRecoveries() << "\n";
     EXPECT_LT(rt->hook().worstCallbackUs(), 150000);
     EXPECT_EQ(s.injectFailures, 0u);
+}
+
+// ----- ghost text -------------------------------------------------------------------------------------------
+
+struct Ghost : E2E {
+    void SetUp() override {
+        E2E::SetUp();
+        if (!rt) GTEST_SKIP();
+        AppConfig cfg;
+        cfg.ghostTextEnabled = true;
+        cfg.smartPredictionsEnabled = false; // the instant n-gram layer gives the same answer every time
+        rt->engine().setConfig(cfg);
+    }
+    static bool waitVisible(bool want, int ms = 1500) {
+        for (int i = 0; i < ms / 10; ++i) {
+            if (rt->overlay().visibleForTest() == want) return true;
+            Sleep(10);
+        }
+        return false;
+    }
+};
+
+TEST_F(Ghost, AppearsBesideTheCaretAndTabAccepts) {
+    for (int field : {kRich, kMultiline}) {
+        focus(field);
+        type(L"thank you for ");
+        ASSERT_TRUE(waitVisible(true)) << "field " << field;
+        const std::wstring ghost = rt->engine().visibleGhostForTest();
+        ASSERT_FALSE(ghost.empty());
+        std::wcout << L"[ ghost ] suggested: " << ghost << L"\n";
+
+        RECT g, f;
+        GetWindowRect(rt->overlay().windowForTest(), &g);
+        GetWindowRect(box(field), &f);
+        EXPECT_GE(g.left, f.left);
+        EXPECT_LE(g.top, f.top + 40) << "should sit on the first line";
+        EXPECT_GE(g.bottom, f.top);
+        EXPECT_EQ(GetForegroundWindow(), target) << "the overlay must never take focus";
+
+        const std::wstring before = textOf(field);
+        ASSERT_EQ(rt->engine().visibleGhostForTest(), ghost);
+        tap(VK_TAB);
+        EXPECT_EQ(textOf(field), before + ghost);
+        tap(VK_BACK);
+        EXPECT_EQ(textOf(field), before) << "one Backspace takes the whole suggestion back";
+    }
+}
+TEST_F(Ghost, TypingThroughTheSuggestionKeepsItInStep) {
+    focus(kRich);
+    type(L"thank you for ");
+    ASSERT_TRUE(waitVisible(true));
+    const std::wstring ghost = rt->engine().visibleGhostForTest();
+    ASSERT_GE(ghost.size(), 3u);
+    type(ghost.substr(0, 2));
+    Sleep(150);
+    EXPECT_EQ(rt->engine().visibleGhostForTest().substr(0, 1), ghost.substr(2, 1));
+}
+TEST_F(Ghost, DisappearsOnClickEscapeAndMismatch) {
+    focus(kRich);
+    type(L"thank you for ");
+    ASSERT_TRUE(waitVisible(true));
+    tap(VK_ESCAPE);
+    EXPECT_TRUE(waitVisible(false));
+    type(L"it thank you for ");
+    if (waitVisible(true)) {
+        click(box(kRich), 300, 80);
+        EXPECT_TRUE(waitVisible(false));
+    }
+}
+TEST_F(Ghost, TabStaysAnOrdinaryTabWhenNothingIsShown) {
+    focus(kRich);
+    type(L"zq");
+    Sleep(200);
+    if (rt->overlay().visibleForTest()) GTEST_SKIP();
+    tap(VK_TAB);
+    EXPECT_NE(textOf(kRich).find(L"zq\t"), std::wstring::npos);
+}
+TEST_F(Ghost, NeverShownInPasswordBoxes) {
+    focus(kPassword, false);
+    Sleep(300);
+    type(L"thank you for ");
+    EXPECT_FALSE(waitVisible(true, 600));
+    EXPECT_EQ(passwordText(), L"thank you for ");
+}
+TEST_F(Ghost, AutocorrectIsUnaffected) {
+    focus(kRich);
+    delayMs = 0;
+    type(L"I saw teh cat and recieved it. ");
+    EXPECT_EQ(textOf(kRich), L"I saw the cat and received it. ");
+}
+TEST_F(Ghost, LocalModelAnswersAndSurvivesItsProcessDying) {
+    if (!rt->predictor().isModelAvailable()) GTEST_SKIP() << "model not bundled in this build";
+    const auto first = rt->predictor().predict(1, L"Looking forward to your ", L"", 3);
+    std::wcout << L"[ model ] \"" << first.text << L"\" " << first.latencyUs / 1000 << L" ms\n";
+    EXPECT_TRUE(rt->predictor().isHelperRunning());
+    int64_t worst = 0;
+    int answered = 0;
+    for (const wchar_t* ctx : {L"Hello, I wanted to follow ", L"Thank you ", L"Can we schedule a ", L"Let me know if you "}) {
+        const auto r = rt->predictor().predict(2, ctx, L"", 3);
+        std::wcout << L"[ model ] \"" << ctx << L"\" -> \"" << r.text << L"\" " << r.latencyUs / 1000 << L" ms\n";
+        answered += r.text.empty() ? 0 : 1;
+        worst = std::max(worst, r.latencyUs);
+    }
+    EXPECT_GE(answered, 3);
+    EXPECT_LT(worst, 400000);
+    system("taskkill /im InlinePredictor.exe /f >nul 2>nul");
+    Sleep(300);
+    (void)rt->predictor().predict(3, L"Thank you ", L"", 3);
+    EXPECT_FALSE(rt->predictor().isCircuitTripped());
+    EXPECT_FALSE(rt->predictor().predict(4, L"Thank you ", L"", 3).text.empty()) << "helper should have restarted";
 }
 
 TEST_F(RealApps, Edge) {

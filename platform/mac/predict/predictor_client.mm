@@ -1,5 +1,6 @@
 #include "platform/mac/predict/predictor_client.h"
 #include "core/predict/llm_predictor.h"
+#include "core/predict/predictor_protocol.h"
 #include "core/reliability/circuit_breaker.h"
 #import <Foundation/Foundation.h>
 #include <mach-o/dyld.h>
@@ -14,25 +15,8 @@
 
 extern char** environ;
 
-#pragma pack(push, 1)
-struct ClientReqHeader {
-    uint32_t magic = 0x494E4C50;
-    uint8_t op = 1;
-    uint8_t maxWords = 3;
-    uint16_t reserved = 0;
-    uint64_t generation = 0;
-    uint32_t contextLen = 0;
-    uint32_t partialLen = 0;
-};
-
-struct ClientRespHeader {
-    uint32_t magic = 0x494E4C52;
-    uint64_t generation = 0;
-    int64_t latencyUs = 0;
-    float confidence = 0.0f;
-    uint32_t textLen = 0;
-};
-#pragma pack(pop)
+using ClientReqHeader = predictor_protocol::RequestHeader;
+using ClientRespHeader = predictor_protocol::ResponseHeader;
 
 static dispatch_source_t gMemPressureSource = nil;
 

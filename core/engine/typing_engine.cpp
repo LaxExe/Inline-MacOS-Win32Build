@@ -56,8 +56,13 @@ bool TypingEngine::loadDictionaries(const std::string& unigramPath, const std::s
     std::unique_lock<std::shared_mutex> lock(dictMutex_);
     const bool words = dict_.loadDictionary(unigramPath, 0, 1);
     const bool pairs = dict_.loadBigramDictionary(bigramPath);
+    // Names, brands and modern vocabulary the frequency list predates. Their counts are too low for them ever to be
+    // suggested as a correction; being listed only stops them from being "corrected" into something else.
+    const size_t slash = unigramPath.find_last_of("/\\");
+    const std::string dir = slash == std::string::npos ? "" : unigramPath.substr(0, slash + 1);
+    const bool modern = dict_.loadDictionary(dir + "modern_words_en.txt");
     ngram_ = std::make_unique<NgramPredictor>(dict_);
-    return words && pairs;
+    return words && pairs && modern;
 }
 
 size_t TypingEngine::wordCount() const {

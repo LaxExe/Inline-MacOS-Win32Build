@@ -63,15 +63,21 @@ jobs:
             third_party/llama.cpp
             third_party/models
           key: model-${{ hashFiles('tools/fetch_model.sh') }}
+      - uses: hendrikmuhs/ccache-action@v1.2
+        with: { variant: sccache, key: windows-app }
       - name: Fetch pinned model and runtime
         shell: bash
         run: bash tools/fetch_model.sh
       - name: Configure
-        run: cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+        run: cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
       - name: Build
         run: cmake --build build -- -k 0
       - name: UI tests
         run: ctest --test-dir build --output-on-failure -R "TrayState|SettingsBinding|HotkeyBlocklist" --timeout 90
+      - name: Ghost text with the bundled model
+        run: |
+          cd build
+          tests\e2e_typing.exe --gtest_filter=Ghost.*
       - name: UI snapshots
         run: build\gui\ui_snapshot.exe build\ui
       - name: Package

@@ -2,6 +2,7 @@
 #include "core/reliability/privacy_logger.h"
 #include "core/text/utf.h"
 #include "platform/win/system/win_system.h"
+#include <mmsystem.h>
 
 std::unique_ptr<PlatformRuntime> PlatformRuntime::create() { return std::make_unique<WinRuntime>(); }
 
@@ -10,6 +11,9 @@ EnginePorts WinRuntime::makePorts() {
     p.injector = &injector_;
     p.guard = &field_;
     p.caretContext = &field_;
+    p.caretTracker = &caret_;
+    p.overlay = &overlay_;
+    p.predictor = &predictor_;
     p.runOnInputThread = [this](std::function<void()> fn) { hook_.post(std::move(fn)); };
     p.onWorkerThreadStart = [](bool interactive) {
         SetThreadPriority(GetCurrentThread(), interactive ? THREAD_PRIORITY_ABOVE_NORMAL : THREAD_PRIORITY_NORMAL);
@@ -53,6 +57,21 @@ WinRuntime::WinRuntime()
 
 WinRuntime::~WinRuntime() { stop(); }
 
+void WinRuntime::housekeeping() {
+    // Ghost text waits a few milliseconds at a time for apps to catch up, which needs a finer timer than the
+    // default 15.6 ms. Only ask for it while the feature is on.
+    bool ghost;
+    {
+        std::lock_guard<std::mutex> lock(configMutex);
+        ghost = sharedConfig.masterEnabled && sharedConfig.ghostTextEnabled;
+    }
+    if (ghost != fineTimer_) {
+        fineTimer_ = ghost;
+        ghost ? timeBeginPeriod(1) : timeEndPeriod(1);
+    }
+    setKeyboardHookHealthy(hook_.isRunning());
+}
+
 bool WinRuntime::start() {
     if (started_) return hook_.isRunning();
     started_ = true;
@@ -72,14 +91,21 @@ void WinRuntime::stop() {
     hook_.stop(); // first: no more keys can reach the engine after this
     setKeyboardHookHealthy(false);
     monitor_.stop();
+    predictor_.cancel(); // so the engine does not wait for a model that is still loading
     engine_.stop();
     field_.stop();
+    predictor_.shutdownHelper();
 }
 
 uint32_t WinRuntime::registerHotkey(KeyCode key, ModifierFlags mods, std::function<void()> callback) {
     return hotkeys_.add(key, mods, std::move(callback));
 }
 void WinRuntime::unregisterHotkey(uint32_t id) { hotkeys_.remove(id); }
+
+PlatformRuntime::PredictorInfo WinRuntime::predictorInfo() {
+    return {predictor_.isModelAvailable(), predictor_.isHelperRunning(), predictor_.isCircuitTripped(),
+            currentPowerState().saver, predictor_.lastLatencyMs()};
+}
 
 std::string WinRuntime::selectedText() { return getSelectedTextFromFrontmostApp(); }
 
