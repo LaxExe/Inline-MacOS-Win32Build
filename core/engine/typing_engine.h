@@ -149,6 +149,7 @@ private:
     uint64_t jumpSeen_ = 0;
     bool firstWordAfterJump_ = false;
     bool unwatchedKeys_ = false;
+    uint64_t unwatchedAtJump_ = 0;
 
     std::atomic<bool> clearRequested_{false};
     std::atomic<bool> hasBufferedData_{false};

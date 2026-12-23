@@ -305,6 +305,7 @@ bool TypingEngine::onKey(const KeyEvent& ev, bool canSwallow) {
         dismissGhost();
         abandonWord();
         unwatchedKeys_ = true;
+        unwatchedAtJump_ = jumpSeen_;
         return false;
     };
     if (!cfg_->masterEnabled) return stopWatching();
@@ -312,7 +313,8 @@ bool TypingEngine::onKey(const KeyEvent& ev, bool canSwallow) {
     if (ports_.guard->isAppExcluded(cfg_->disabledApps)) return stopWatching();
     if (unwatchedKeys_) {
         unwatchedKeys_ = false;
-        jumpFromInputThread(CaretJump::Nav);
+        // If focus has moved since then, the field was already looked at afresh.
+        if (jumpSeen_ == unwatchedAtJump_) jumpFromInputThread(CaretJump::Nav);
     }
 
     if (cfg_->ghostTextEnabled &&

@@ -188,6 +188,16 @@ TEST_F(Typing, NeverTouchesOrRemembersPasswords) {
     h.engine.setLogSink(nullptr);
     for (const auto& line : log) EXPECT_EQ(line.find("teh"), std::string::npos) << line;
 }
+TEST_F(Typing, LeavingAPasswordBoxDoesNotDelayTheNextField) {
+    h.docs.push_back(FakeDoc{L"", 0, true});
+    h.focus(1);
+    h.type(L"secret");
+    h.focus(0);
+    const uint64_t probes = h.wanted;
+    h.type(L"I saw teh ");
+    EXPECT_EQ(h.wanted, probes) << "asked the app a second time for nothing";
+    EXPECT_EQ(h.text(), L"I saw the ");
+}
 TEST_F(Typing, UnclassifiedFieldIsNeverEditedOrLogged) {
     std::vector<std::string> log;
     h.engine.setLogSink([&](const std::string& s) { log.push_back(s); });

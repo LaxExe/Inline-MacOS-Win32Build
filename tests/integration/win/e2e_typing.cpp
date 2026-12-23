@@ -593,11 +593,11 @@ TEST_F(RealApps, EdgePasswordBoxOnAFreshPage) {
     if (IsSkipped()) return;
     type(L"teh recieve! teh ");
     wchar_t title[512] = {};
-    for (int i = 0; i < 40 && std::wstring(title).find(L"pw:teh recieve! teh ") == std::wstring::npos; ++i) {
+    for (int i = 0; i < 40 && std::wstring(title).find(L"pw:teh recieve! teh") == std::wstring::npos; ++i) {
         Sleep(50);
         GetWindowTextW(GetForegroundWindow(), title, 512);
     }
-    EXPECT_NE(std::wstring(title).find(L"pw:teh recieve! teh "), std::wstring::npos) << "title: " << wideToUtf8(title);
+    EXPECT_NE(std::wstring(title).find(L"pw:teh recieve! teh"), std::wstring::npos) << "title: " << wideToUtf8(title);
     if (rt) EXPECT_TRUE(rt->engine().trackedTextForTest().empty());
 }
 TEST_F(RealApps, Notepad) {

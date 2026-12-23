@@ -2397,7 +2397,7 @@ void SettingsDialog::rebuildExcludedAppsRows() {
         return;
     }
 
-    static QFileIconProvider iconProvider;
+    QFileIconProvider iconProvider; // not static: it must not outlive QApplication
 
     for (size_t i = 0; i < filtered.size(); ++i) {
         const auto& app = filtered[i];
