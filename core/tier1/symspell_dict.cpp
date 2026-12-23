@@ -1,13 +1,15 @@
 #include "core/tier1/symspell_dict.h"
+#include "core/text/chars.h"
 #include <iostream>
 #include <fstream>
 #include <sstream>
 #include <algorithm>
 #include <cmath>
-#include <cwctype>
 #include <filesystem>
 
+#include "core/text/utf.h"
 #ifdef __APPLE__
+#include <climits>
 #include <mach-o/dyld.h>
 #endif
 
@@ -200,7 +202,7 @@ void SymSpellDict::addWord(const std::wstring& word, int64_t count) {
     if (word.size() >= 2) {
         std::wstring lowerWord;
         lowerWord.reserve(word.size());
-        for (wchar_t c : word) lowerWord.push_back(static_cast<wchar_t>(std::towlower(c)));
+        for (wchar_t c : word) lowerWord.push_back(static_cast<wchar_t>(chars::toLower(c)));
         size_t maxP = std::min<size_t>(lowerWord.size() - 1, 10);
         for (size_t plen = 1; plen <= maxP; ++plen) {
             const size_t maxBucket = (plen == 1) ? 24 : 20;
@@ -278,34 +280,6 @@ static std::string resolveFilePath(const std::string& path) {
     return path;
 }
 
-static inline std::wstring utf8ToWstringFast(const char* s, size_t len) {
-    std::wstring ws;
-    ws.reserve(len);
-    size_t i = 0;
-    while (i < len) {
-        unsigned char c = static_cast<unsigned char>(s[i]);
-        if (c < 0x80) {
-            ws.push_back(static_cast<wchar_t>(c));
-            i += 1;
-        } else if ((c & 0xE0) == 0xC0) {
-            if (i + 1 < len) {
-                wchar_t wc = ((c & 0x1F) << 6) | (s[i + 1] & 0x3F);
-                ws.push_back(wc);
-            }
-            i += 2;
-        } else if ((c & 0xF0) == 0xE0) {
-            if (i + 2 < len) {
-                wchar_t wc = ((c & 0x0F) << 12) | ((s[i + 1] & 0x3F) << 6) | (s[i + 2] & 0x3F);
-                ws.push_back(wc);
-            }
-            i += 3;
-        } else {
-            i += 4;
-        }
-    }
-    return ws;
-}
-
 bool SymSpellDict::loadDictionary(const std::string& corpusPath, int termIndex, int countIndex) {
     (void)termIndex;
     (void)countIndex;
@@ -339,7 +313,7 @@ bool SymSpellDict::loadDictionary(const std::string& corpusPath, int termIndex, 
             if (count <= 0) count = 1;
         }
 
-        std::wstring wterm = utf8ToWstringFast(termStart, termLen);
+        std::wstring wterm = utf8ToWide(std::string(termStart, termLen));
         addWord(wterm, count);
     }
 
@@ -380,7 +354,7 @@ bool SymSpellDict::loadBigramDictionary(const std::string& corpusPath) {
             if (firstSpace != std::string::npos && firstSpace > 0 && firstSpace + 1 < phrase.size()) {
                 std::string w1 = phrase.substr(0, firstSpace);
                 std::string w2Str = phrase.substr(firstSpace + 1);
-                std::wstring w2 = utf8ToWstringFast(w2Str.c_str(), w2Str.size());
+                std::wstring w2 = utf8ToWide(w2Str);
                 auto& bucket = bigramNext_[w1];
                 bucket.totalCount += count;
                 if (bucket.topNext.size() < 8) {
@@ -402,7 +376,7 @@ bool SymSpellDict::loadBigramDictionary(const std::string& corpusPath) {
 
     for (auto& kv : bigramNext_) {
         auto& top = kv.second.topNext;
-        std::sort(top.begin(), top.end(), [](const auto& a, const auto& b) {
+        std::stable_sort(top.begin(), top.end(), [](const auto& a, const auto& b) {
             return a.second > b.second;
         });
     }
@@ -417,7 +391,7 @@ std::vector<Suggestion> SymSpellDict::completePrefix(const std::wstring& prefix,
 
     std::wstring lowerPrefix;
     lowerPrefix.reserve(prefix.size());
-    for (wchar_t c : prefix) lowerPrefix.push_back(static_cast<wchar_t>(std::towlower(c)));
+    for (wchar_t c : prefix) lowerPrefix.push_back(static_cast<wchar_t>(chars::toLower(c)));
 
     std::wstring key = lowerPrefix.substr(0, std::min<size_t>(lowerPrefix.size(), 10));
     auto it = prefixIndex_.find(key);
@@ -427,7 +401,7 @@ std::vector<Suggestion> SymSpellDict::completePrefix(const std::wstring& prefix,
             if (entry.first.size() <= lowerPrefix.size()) continue;
             bool match = true;
             for (size_t i = 0; i < lowerPrefix.size(); ++i) {
-                if (static_cast<wchar_t>(std::towlower(entry.first[i])) != lowerPrefix[i]) {
+                if (static_cast<wchar_t>(chars::toLower(entry.first[i])) != lowerPrefix[i]) {
                     match = false;
                     break;
                 }
@@ -463,7 +437,7 @@ std::vector<Suggestion> SymSpellDict::completePrefix(const std::wstring& prefix,
         }
     }
 
-    std::sort(out.begin(), out.end(), [](const Suggestion& a, const Suggestion& b) {
+    std::stable_sort(out.begin(), out.end(), [](const Suggestion& a, const Suggestion& b) {
         return a.count > b.count;
     });
     if (out.size() > maxResults) out.resize(maxResults);
@@ -477,7 +451,7 @@ std::vector<BigramContinuation> SymSpellDict::getNextWords(const std::wstring& p
     std::string key;
     key.reserve(prevWord.size());
     for (wchar_t c : prevWord) {
-        if (c < 128) key.push_back(static_cast<char>(std::towlower(c)));
+        if (c < 128) key.push_back(static_cast<char>(chars::toLower(c)));
     }
     auto it = bigramNext_.find(key);
     if (it == bigramNext_.end() || it->second.totalCount <= 0) return out;
@@ -499,11 +473,11 @@ int64_t SymSpellDict::getBigramFrequency(const std::wstring& word1, const std::w
     std::string key;
     key.reserve(word1.size() + word2.size() + 1);
     for (wchar_t c : word1) {
-        if (c < 128) key.push_back(static_cast<char>(std::towlower(c)));
+        if (c < 128) key.push_back(static_cast<char>(chars::toLower(c)));
     }
     key.push_back(' ');
     for (wchar_t c : word2) {
-        if (c < 128) key.push_back(static_cast<char>(std::towlower(c)));
+        if (c < 128) key.push_back(static_cast<char>(chars::toLower(c)));
     }
     auto it = bigrams_.find(key);
     if (it != bigrams_.end()) return it->second;
@@ -575,6 +549,7 @@ std::vector<Suggestion> SymSpellDict::lookup(const std::wstring& input, int maxE
         fallbackDeletes.insert(prefix);
         getDeletes(prefix, maxEditDistance, fallbackDeletes);
         inputDeletes.assign(fallbackDeletes.begin(), fallbackDeletes.end());
+        std::sort(inputDeletes.begin(), inputDeletes.end()); // hash-set order differs per toolchain
     }
 
     for (const auto& del : inputDeletes) {
@@ -596,7 +571,7 @@ std::vector<Suggestion> SymSpellDict::lookup(const std::wstring& input, int maxE
         }
     }
 
-    std::sort(suggestions.begin(), suggestions.end(), [](const Suggestion& a, const Suggestion& b) {
+    std::stable_sort(suggestions.begin(), suggestions.end(), [](const Suggestion& a, const Suggestion& b) {
         if (a.distance != b.distance) return a.distance < b.distance;
         return a.count > b.count;
     });

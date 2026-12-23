@@ -122,11 +122,7 @@ TEST(GhostSession, TabSwallowMatrixAndAutorepeatGuard) {
     GhostSession session;
     EXPECT_FALSE(session.isVisible());
 
-    constexpr int64_t kMacKeyTab = 48;
-    constexpr uint64_t kFlagShift = 0x00020000ULL;
-    constexpr uint64_t kFlagCmd   = 0x00100000ULL;
-
-    EXPECT_FALSE(session.shouldSwallowKey(kMacKeyTab, 0, false, true, KeyCode::Tab, 1000));
+    EXPECT_FALSE(session.shouldSwallowKey(KeyCode::Tab, 0, false, true, KeyCode::Tab, 1000));
 
     uint64_t gen = session.currentGeneration();
     PredictionResult pred;
@@ -139,13 +135,13 @@ TEST(GhostSession, TabSwallowMatrixAndAutorepeatGuard) {
     EXPECT_TRUE(session.isVisible());
 
     // Plain Tab when ghost is visible -> swallow!
-    EXPECT_TRUE(session.shouldSwallowKey(kMacKeyTab, 0, false, true, KeyCode::Tab, 1000));
+    EXPECT_TRUE(session.shouldSwallowKey(KeyCode::Tab, 0, false, true, KeyCode::Tab, 1000));
 
     // Shift+Tab -> never swallow
-    EXPECT_FALSE(session.shouldSwallowKey(kMacKeyTab, kFlagShift, false, true, KeyCode::Tab, 1000));
+    EXPECT_FALSE(session.shouldSwallowKey(KeyCode::Tab, Mod::Shift, false, true, KeyCode::Tab, 1000));
 
     // Cmd+Tab -> never swallow
-    EXPECT_FALSE(session.shouldSwallowKey(kMacKeyTab, kFlagCmd, false, true, KeyCode::Tab, 1000));
+    EXPECT_FALSE(session.shouldSwallowKey(KeyCode::Tab, Mod::Cmd, false, true, KeyCode::Tab, 1000));
 
     // Consume whole suggestion
     std::wstring chunk, rem;
@@ -155,9 +151,9 @@ TEST(GhostSession, TabSwallowMatrixAndAutorepeatGuard) {
     EXPECT_FALSE(session.isVisible());
 
     // Immediate autorepeat Tab within 500ms after accepting -> swallowed so it doesn't indent!
-    EXPECT_TRUE(session.shouldSwallowKey(kMacKeyTab, 0, /*isAutorepeat=*/true, true, KeyCode::Tab, 1200000000LL));
+    EXPECT_TRUE(session.shouldSwallowKey(KeyCode::Tab, 0, /*isAutorepeat=*/true, true, KeyCode::Tab, 1200000000LL));
     // Non-autorepeat Tab after ghost is gone -> passes through!
-    EXPECT_FALSE(session.shouldSwallowKey(kMacKeyTab, 0, /*isAutorepeat=*/false, true, KeyCode::Tab, 1200000000LL));
+    EXPECT_FALSE(session.shouldSwallowKey(KeyCode::Tab, 0, /*isAutorepeat=*/false, true, KeyCode::Tab, 1200000000LL));
 }
 
 TEST(GhostSession, WordByWordAcceptAdvancesRemainingGhostText) {

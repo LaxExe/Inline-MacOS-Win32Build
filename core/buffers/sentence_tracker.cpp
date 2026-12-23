@@ -1,12 +1,12 @@
 #include "core/buffers/sentence_tracker.h"
-#include <cwctype>
+#include "core/text/chars.h"
 #include <unordered_set>
 
 static std::wstring toLowerAsciiWide(const std::wstring& s) {
     std::wstring out;
     out.reserve(s.size());
     for (wchar_t c : s) {
-        out.push_back(static_cast<wchar_t>(std::towlower(c)));
+        out.push_back(static_cast<wchar_t>(chars::toLower(c)));
     }
     return out;
 }
@@ -26,7 +26,7 @@ static bool isTechnicalConnector(wchar_t ch) {
 bool SentenceTracker::isNonTerminalAbbreviation(const std::wstring& word) {
     if (word.empty()) return false;
     // Single alphabetic letter before '.' (e.g. "e.g.", "i.e.", "U.S.", "J. K.")
-    if (word.size() == 1 && std::iswalpha(word[0])) {
+    if (word.size() == 1 && chars::isAlpha(word[0])) {
         return true;
     }
 

@@ -1,11 +1,10 @@
 #include "core/config/config_json.h"
+#include "core/platform/app_paths.h"
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
-#include <iomanip>
-#include <regex>
-#include <iostream>
+#include <cctype>
 
 std::mutex configMutex;
 AppConfig sharedConfig;
@@ -68,6 +67,51 @@ std::string serializeConfig(const AppConfig& cfg) {
     return ss.str();
 }
 
+// Returns the offset of the value for a top-level key, or npos. Strings are skipped as whole tokens, so a
+// vocabulary word that happens to look like a key can never be mistaken for one.
+static size_t findValue(const std::string& s, const std::string& key) {
+    size_t i = 0;
+    while (i < s.size()) {
+        if (s[i] != '"') { ++i; continue; }
+        const size_t start = ++i;
+        while (i < s.size() && s[i] != '"') i += (s[i] == '\\') ? 2 : 1;
+        if (i >= s.size()) return std::string::npos;
+        const bool match = s.compare(start, i - start, key) == 0;
+        ++i;
+        size_t j = i;
+        while (j < s.size() && std::isspace(static_cast<unsigned char>(s[j]))) ++j;
+        if (match && j < s.size() && s[j] == ':') {
+            ++j;
+            while (j < s.size() && std::isspace(static_cast<unsigned char>(s[j]))) ++j;
+            return j;
+        }
+    }
+    return std::string::npos;
+}
+
+static bool parseStrings(const std::string& s, size_t i, std::vector<std::string>& out) {
+    if (i >= s.size() || s[i] != '[') return false;
+    std::vector<std::string> items;
+    for (++i; i < s.size(); ++i) {
+        if (s[i] == ']') { out = std::move(items); return true; }
+        if (s[i] != '"') continue;
+        std::string item;
+        for (++i; i < s.size() && s[i] != '"'; ++i) {
+            if (s[i] != '\\' || i + 1 >= s.size()) { item.push_back(s[i]); continue; }
+            switch (s[++i]) {
+                case 'b': item.push_back('\b'); break;
+                case 'f': item.push_back('\f'); break;
+                case 'n': item.push_back('\n'); break;
+                case 'r': item.push_back('\r'); break;
+                case 't': item.push_back('\t'); break;
+                default:  item.push_back(s[i]); break;
+            }
+        }
+        items.push_back(std::move(item));
+    }
+    return false; // truncated file: keep the defaults
+}
+
 AppConfig deserializeConfig(const std::string& jsonStr, bool& outOk) {
     AppConfig cfg;
     outOk = false;
@@ -82,45 +126,29 @@ AppConfig deserializeConfig(const std::string& jsonStr, bool& outOk) {
     outOk = true;
 
     auto parseBool = [&](const std::string& key, bool& val) {
-        std::regex re("\"" + key + "\"\\s*:\\s*(true|false)");
-        std::smatch m;
-        if (std::regex_search(jsonStr, m, re)) {
-            val = (m[1].str() == "true");
-        }
+        const size_t at = findValue(jsonStr, key);
+        if (at == std::string::npos) return;
+        if (jsonStr.compare(at, 4, "true") == 0) val = true;
+        else if (jsonStr.compare(at, 5, "false") == 0) val = false;
     };
 
     auto parseFloat = [&](const std::string& key, float& val) {
-        std::regex re("\"" + key + "\"\\s*:\\s*([0-9]+(?:\\.[0-9]+)?)");
-        std::smatch m;
-        if (std::regex_search(jsonStr, m, re)) {
-            try { val = std::stof(m[1].str()); } catch (...) {}
-        }
+        const size_t at = findValue(jsonStr, key);
+        if (at == std::string::npos || !std::isdigit(static_cast<unsigned char>(jsonStr[at]))) return;
+        try { val = std::stof(jsonStr.substr(at, 24)); } catch (...) {}
     };
 
     auto parseInt = [&](const std::string& key, int& val, bool* found = nullptr) {
-        std::regex re("\"" + key + "\"\\s*:\\s*([0-9]+)");
-        std::smatch m;
-        if (std::regex_search(jsonStr, m, re)) {
-            if (found) *found = true;
-            try { val = std::stoi(m[1].str()); } catch (...) {}
-        } else if (found) {
-            *found = false;
-        }
+        const size_t at = findValue(jsonStr, key);
+        const bool ok = at != std::string::npos && at < jsonStr.size() && std::isdigit(static_cast<unsigned char>(jsonStr[at]));
+        if (found) *found = ok;
+        if (!ok) return;
+        try { val = std::stoi(jsonStr.substr(at, 12)); } catch (...) {}
     };
 
     auto parseStringArray = [&](const std::string& key, std::vector<std::string>& list) {
-        std::regex re("\"" + key + "\"\\s*:\\s*\\[([^\\]]*)\\]");
-        std::smatch m;
-        if (std::regex_search(jsonStr, m, re)) {
-            list.clear();
-            std::string content = m[1].str();
-            std::regex elemRe("\"([^\"]*)\"");
-            auto begin = std::sregex_iterator(content.begin(), content.end(), elemRe);
-            auto endIt = std::sregex_iterator();
-            for (std::sregex_iterator i = begin; i != endIt; ++i) {
-                list.push_back((*i)[1].str());
-            }
-        }
+        const size_t at = findValue(jsonStr, key);
+        if (at != std::string::npos) parseStrings(jsonStr, at, list);
     };
 
     parseBool("masterEnabled", cfg.masterEnabled);
@@ -172,14 +200,7 @@ AppConfig deserializeConfig(const std::string& jsonStr, bool& outOk) {
 }
 
 std::string getDefaultConfigPath() {
-    std::string dir;
-#ifdef _WIN32
-    const char* appData = std::getenv("APPDATA");
-    dir = (appData ? appData : ".") + std::string("/Inline");
-#else
-    const char* home = std::getenv("HOME");
-    dir = (home ? home : ".") + std::string("/Library/Application Support/Inline");
-#endif
+    const std::string dir = appDataDirectory();
     std::error_code ec;
     std::filesystem::create_directories(dir, ec);
     return dir + "/config.json";
@@ -187,16 +208,26 @@ std::string getDefaultConfigPath() {
 
 bool saveConfigToFile(const AppConfig& cfg, const std::string& path) {
     std::error_code ec;
-    std::filesystem::path p(path);
+    const std::filesystem::path p(path);
     if (p.has_parent_path()) {
         std::filesystem::create_directories(p.parent_path(), ec);
     }
-    std::ofstream out(path);
-    if (!out.is_open()) {
+    // Write beside the target and swap it in, so a crash or power loss mid-write cannot wipe the user's words.
+    std::filesystem::path tmp = p;
+    tmp += ".tmp";
+    {
+        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+        if (!out.is_open()) return false;
+        out << serializeConfig(cfg);
+        out.flush();
+        if (!out.good()) return false;
+    }
+    std::filesystem::rename(tmp, p, ec);
+    if (ec) {
+        std::filesystem::remove(tmp, ec);
         return false;
     }
-    out << serializeConfig(cfg);
-    return out.good();
+    return true;
 }
 
 bool migrateConfigIfNeeded(AppConfig& cfg) {

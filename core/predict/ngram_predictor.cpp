@@ -1,6 +1,6 @@
 #include "core/predict/ngram_predictor.h"
+#include "core/text/chars.h"
 #include "core/predict/suggestion_filter.h"
-#include <cwctype>
 #include <unordered_map>
 #include <unordered_set>
 #include <chrono>
@@ -18,14 +18,14 @@ int maxWordsForLength(AppConfig::PredictionLength length) {
 static std::wstring toLowerW(const std::wstring& s) {
     std::wstring out;
     out.reserve(s.size());
-    for (wchar_t c : s) out.push_back(static_cast<wchar_t>(std::towlower(c)));
+    for (wchar_t c : s) out.push_back(static_cast<wchar_t>(chars::toLower(c)));
     return out;
 }
 
 static bool isAllUpperW(const std::wstring& s) {
     if (s.size() < 2) return false;
     for (wchar_t c : s) {
-        if (std::iswalpha(c) && !std::iswupper(c)) return false;
+        if (chars::isAlpha(c) && !chars::isUpper(c)) return false;
     }
     return true;
 }
@@ -361,7 +361,7 @@ PredictionResult NgramPredictor::predict(
                     pit->second.compare(0, lowerPart.size(), lowerPart) == 0) {
                     std::wstring rem = pit->second.substr(lowerPart.size());
                     if (isAllUpperW(partialWord)) {
-                        for (wchar_t& c : rem) c = static_cast<wchar_t>(std::towupper(c));
+                        for (wchar_t& c : rem) c = static_cast<wchar_t>(chars::toUpper(c));
                     }
                     if (maxWords == 1) {
                         if (!rem.empty() && rem.front() == L' ') {
@@ -436,7 +436,7 @@ PredictionResult NgramPredictor::predict(
 
         std::wstring suffix = best.term.substr(partialWord.size());
         if (isAllUpperW(partialWord)) {
-            for (wchar_t& c : suffix) c = static_cast<wchar_t>(std::towupper(c));
+            for (wchar_t& c : suffix) c = static_cast<wchar_t>(chars::toUpper(c));
         }
 
         double conf = 0.60;
@@ -479,7 +479,7 @@ PredictionResult NgramPredictor::predict(
         if (it != phrases.end()) {
             std::wstring out = clampSuggestionWords(it->second, maxWords);
             if (isSentenceStart && !out.empty()) {
-                out[0] = static_cast<wchar_t>(std::towupper(out[0]));
+                out[0] = static_cast<wchar_t>(chars::toUpper(out[0]));
             }
             if (isSuggestionSafe(out)) {
                 res.text = out;
@@ -500,7 +500,7 @@ PredictionResult NgramPredictor::predict(
 
     std::wstring built = nexts[0].nextWord;
     if (isSentenceStart && !built.empty()) {
-        built[0] = static_cast<wchar_t>(std::towupper(built[0]));
+        built[0] = static_cast<wchar_t>(chars::toUpper(built[0]));
     }
     double conf = std::max(0.45, nexts[0].probability);
     std::wstring curWord = nexts[0].nextWord;

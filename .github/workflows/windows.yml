@@ -1,0 +1,48 @@
+name: Windows
+
+on:
+  push:
+    branches: [windows-native]
+  pull_request:
+    paths: ['core/**', 'platform/win/**', 'gui/**', 'tests/**', 'CMakeLists.txt', '.github/workflows/windows.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  engine:
+    name: Engine, hook and end-to-end typing
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: recursive }
+      - uses: ilammy/msvc-dev-cmd@v1
+      - name: Configure
+        run: cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DINLINE_BUILD_GUI=OFF
+      - name: Build
+        run: cmake --build build
+      - name: Unit, fuzz and parity tests
+        run: ctest --test-dir build --output-on-failure -j 4 --timeout 180 -E WindowsEndToEnd
+      - name: Real keyboard hook against real windows
+        if: always()
+        shell: pwsh
+        run: |
+          Set-Location build
+          ./tests/e2e_typing.exe 2>&1 | Tee-Object e2e.log
+          exit $LASTEXITCODE
+      - name: Benchmark
+        run: build\bench_corrector.exe dictionaries\frequency_dictionary_en_82_765.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: engine-logs
+          path: |
+            build/e2e.log
+            build/golden_actual.tsv
+            build/Testing/Temporary/LastTest.log

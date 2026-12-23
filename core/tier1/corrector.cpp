@@ -1,12 +1,12 @@
 #include "core/tier1/corrector.h"
-#include <cwctype>
+#include "core/text/chars.h"
 #include <algorithm>
 #include <cmath>
 #include <unordered_set>
 
 static std::wstring toLower(const std::wstring& s) {
     std::wstring res = s;
-    for (auto& c : res) c = std::towlower(c);
+    for (auto& c : res) c = chars::toLower(c);
     return res;
 }
 
@@ -14,9 +14,9 @@ static bool isAllUpper(const std::wstring& s) {
     if (s.size() <= 1) return false;
     bool hasAlpha = false;
     for (auto c : s) {
-        if (std::iswalpha(c)) {
+        if (chars::isAlpha(c)) {
             hasAlpha = true;
-            if (!std::iswupper(c)) return false;
+            if (!chars::isUpper(c)) return false;
         }
     }
     return hasAlpha;
@@ -24,14 +24,14 @@ static bool isAllUpper(const std::wstring& s) {
 
 static bool isCapitalized(const std::wstring& s) {
     if (s.empty()) return false;
-    return std::iswupper(s[0]);
+    return chars::isUpper(s[0]);
 }
 
 // Single-leading-uppercase Title Case word like "Cofactor", "Lakshman", "Priya", "Ford"
 static bool isSingleTitleCase(const std::wstring& s) {
-    if (s.size() < 3 || !std::iswupper(s[0])) return false;
+    if (s.size() < 3 || !chars::isUpper(s[0])) return false;
     for (size_t i = 1; i < s.size(); ++i) {
-        if (!std::iswlower(s[i])) return false;
+        if (!chars::isLower(s[i])) return false;
     }
     return true;
 }
@@ -40,18 +40,18 @@ static bool isSingleTitleCase(const std::wstring& s) {
 // Requires 2 leading uppercase letters followed by >= 2 lowercase letters (never touches "PhD", "iOS", "API").
 static bool isStickyShift(const std::wstring& s) {
     if (s.size() < 4) return false;
-    if (!std::iswupper(s[0]) || !std::iswupper(s[1])) return false;
+    if (!chars::isUpper(s[0]) || !chars::isUpper(s[1])) return false;
     for (size_t i = 2; i < s.size(); ++i) {
-        if (std::iswalpha(s[i]) && !std::iswlower(s[i])) return false;
+        if (chars::isAlpha(s[i]) && !chars::isLower(s[i])) return false;
     }
-    return std::iswlower(s[2]) && std::iswlower(s[3]);
+    return chars::isLower(s[2]) && chars::isLower(s[3]);
 }
 
 // Detects 3-letter sticky-shift like "THe" -> "The", "ANd" -> "And", "YOu" -> "You", "FOr" -> "For".
 // Never touches plural acronyms ("IDs", "PRs", "DMs", "TVs") or units ("MHz", "GHz").
 static bool isStickyShift3(const std::wstring& s, const std::wstring& lowerTyped, const SymSpellDict& dict) {
     if (s.size() != 3) return false;
-    if (!std::iswupper(s[0]) || !std::iswupper(s[1]) || !std::iswlower(s[2])) return false;
+    if (!chars::isUpper(s[0]) || !chars::isUpper(s[1]) || !chars::isLower(s[2])) return false;
     if (s[2] == L's' || s[2] == L'z') return false;
     return dict.getFrequency(lowerTyped) >= 50000000;
 }
@@ -61,9 +61,9 @@ static bool isStickyShift3(const std::wstring& s, const std::wstring& lowerTyped
 // (never touches "iOS", "iPad", "mRNA", "eGPU", "gRPC", "eSIM").
 static bool isInvertedCapsLock(const std::wstring& s, const std::wstring& lowerTyped, const SymSpellDict& dict) {
     if (s.size() < 4) return false;
-    if (!std::iswlower(s[0])) return false;
+    if (!chars::isLower(s[0])) return false;
     for (size_t i = 1; i < s.size(); ++i) {
-        if (!std::iswupper(s[i])) return false;
+        if (!chars::isUpper(s[i])) return false;
     }
     return dict.getFrequency(lowerTyped) >= 500000;
 }
@@ -72,12 +72,12 @@ static std::wstring applyCasing(const std::wstring& target, const std::wstring& 
     if (original.empty() || target.empty()) return target;
     if (isAllUpper(original)) {
         std::wstring res = target;
-        for (auto& c : res) c = std::towupper(c);
+        for (auto& c : res) c = chars::toUpper(c);
         return res;
     }
     if (isStickyShift(original) || isCapitalized(original)) {
         std::wstring res = target;
-        res[0] = std::towupper(res[0]);
+        res[0] = chars::toUpper(res[0]);
         return res;
     }
     return target;
@@ -728,7 +728,7 @@ static bool shouldAutoCapitalizeProperNoun(const std::wstring& lowerWord, const 
         if (!cleanPrev.empty() && cleanPrev.size() <= 2) {
             bool allDigits = true;
             for (wchar_t c : cleanPrev) {
-                if (!std::iswdigit(c)) { allDigits = false; break; }
+                if (!chars::isDigit(c)) { allDigits = false; break; }
             }
             if (allDigits) {
                 int dayNum = 0;
@@ -765,7 +765,7 @@ static bool isProtectedNumericOrCodeToken(const std::wstring& typed, const std::
     if (lowerTyped.size() >= 3 && lowerTyped[0] == L'0' && lowerTyped[1] == L'x') {
         bool allHex = true;
         for (size_t i = 2; i < lowerTyped.size(); ++i) {
-            if (!std::iswxdigit(lowerTyped[i])) { allHex = false; break; }
+            if (!chars::isHexDigit(lowerTyped[i])) { allHex = false; break; }
         }
         if (allHex) return true;
     }
@@ -778,9 +778,9 @@ static bool isProtectedNumericOrCodeToken(const std::wstring& typed, const std::
 
     // Protect tokens starting with digits: pure numbers, ordinals (1st, 2nd, 3rd, 4th, 21st),
     // and common numeric units/times/resolutions (5pm, 10am, 24h, 10px, 100ms, 16gb, 3d, 4k, 5g, 1080p, 401k, 2fa)
-    if (std::iswdigit(lowerTyped[0])) {
+    if (chars::isDigit(lowerTyped[0])) {
         size_t digitEnd = 0;
-        while (digitEnd < lowerTyped.size() && std::iswdigit(lowerTyped[digitEnd])) {
+        while (digitEnd < lowerTyped.size() && chars::isDigit(lowerTyped[digitEnd])) {
             ++digitEnd;
         }
         if (digitEnd == lowerTyped.size()) return true;
@@ -811,16 +811,16 @@ static bool isProtectedNumericOrCodeToken(const std::wstring& typed, const std::
     size_t firstDigitIdx = std::wstring::npos;
     size_t trailingDigits = 0;
     for (size_t i = 0; i < lowerTyped.size(); ++i) {
-        if (std::iswdigit(lowerTyped[i])) {
+        if (chars::isDigit(lowerTyped[i])) {
             hasDigit = true;
             if (firstDigitIdx == std::wstring::npos) firstDigitIdx = i;
-        } else if (std::iswalpha(lowerTyped[i])) {
+        } else if (chars::isAlpha(lowerTyped[i])) {
             hasAlpha = true;
         }
     }
     if (hasDigit && hasAlpha) {
         size_t i = lowerTyped.size();
-        while (i > 0 && std::iswdigit(lowerTyped[i - 1])) {
+        while (i > 0 && chars::isDigit(lowerTyped[i - 1])) {
             ++trailingDigits;
             --i;
         }
@@ -979,17 +979,17 @@ static bool isCamelCaseCodeIdentifier(const std::wstring& typed) {
     int humps = 0;
     size_t firstHump = 0;
     for (size_t i = 1; i < typed.size(); ++i) {
-        if (std::iswlower(typed[i - 1]) && std::iswupper(typed[i])) {
+        if (chars::isLower(typed[i - 1]) && chars::isUpper(typed[i])) {
             ++humps;
             if (humps == 1) firstHump = i;
         }
     }
     // Single lowercase prefix followed by 2+ uppercase letters (e.g. "mRNA", "eGPU", "eSIM", "gRPC", "iOS", "vRAM").
     // Inverted CapsLock on real common words ("hELLO", "tHIS") was already repaired in Stage 2 above.
-    if (std::iswlower(typed[0]) && typed.size() >= 3) {
+    if (chars::isLower(typed[0]) && typed.size() >= 3) {
         bool restAllUpper = true;
         for (size_t i = 1; i < typed.size(); ++i) {
-            if (!std::iswupper(typed[i])) { restAllUpper = false; break; }
+            if (!chars::isUpper(typed[i])) { restAllUpper = false; break; }
         }
         if (restAllUpper) return true;
     }
@@ -1000,7 +1000,7 @@ static bool isCamelCaseCodeIdentifier(const std::wstring& typed) {
 
     // Single-hump PascalCase like "MacBook", "YouTube", "SwiftUI", "MyClass" where first char is Upper
     // and the right half isn't standalone "I" (keeps "WhenI", "ThatI", "IfI" splitting intact!)
-    if (std::iswupper(typed[0])) {
+    if (chars::isUpper(typed[0])) {
         std::wstring rightPart = typed.substr(firstHump);
         if (rightPart != L"I") {
             return true;
@@ -1037,10 +1037,10 @@ static bool isBoundMorphologicalPrefix(const std::wstring& w) {
 // Valid short segments in hyphenated compound words (e.g. "co-op", "e-mail", "t-shirt", "on-device", "24-hour")
 static bool isValidHyphenSegment(const std::wstring& lowerSeg) {
     if (lowerSeg.empty()) return false;
-    if (lowerSeg.size() == 1 && std::iswalnum(lowerSeg[0])) return true;
+    if (lowerSeg.size() == 1 && chars::isAlnum(lowerSeg[0])) return true;
     bool allDigits = true;
     for (wchar_t c : lowerSeg) {
-        if (!std::iswdigit(c)) { allDigits = false; break; }
+        if (!chars::isDigit(c)) { allDigits = false; break; }
     }
     if (allDigits) return true;
     if (isBoundMorphologicalPrefix(lowerSeg)) return true;
@@ -1057,7 +1057,7 @@ static bool isValidHyphenSegment(const std::wstring& lowerSeg) {
 static std::wstring tryCollapseRepeatedChars(const std::wstring& lowerTyped, const SymSpellDict& dict) {
     bool hasTriple = false;
     for (size_t i = 2; i < lowerTyped.size(); ++i) {
-        if (std::iswalpha(lowerTyped[i]) &&
+        if (chars::isAlpha(lowerTyped[i]) &&
             lowerTyped[i] == lowerTyped[i - 1] &&
             lowerTyped[i] == lowerTyped[i - 2]) {
             hasTriple = true;
@@ -1158,8 +1158,8 @@ static CorrectionResult correctWordImpl(const std::wstring& typed,
     // Extract clean previous word for bigram & proper-noun context
     std::wstring cleanPrev;
     for (wchar_t c : prevWord) {
-        if (std::iswalnum(c) || c == L'\'') {
-            cleanPrev.push_back(std::towlower(c));
+        if (chars::isAlnum(c) || c == L'\'') {
+            cleanPrev.push_back(chars::toLower(c));
         }
     }
 
@@ -1171,7 +1171,7 @@ static CorrectionResult correctWordImpl(const std::wstring& typed,
     // 0e. Possessive "'s" / "’s" handling (e.g. "monday's" -> "Monday's", "cofactor's" -> untouched, "tommorow's" -> "tomorrow's")
     if (depth == 0 && typed.size() >= 4) {
         wchar_t penult = typed[typed.size() - 2];
-        wchar_t last = std::towlower(typed.back());
+        wchar_t last = chars::toLower(typed.back());
         if ((penult == L'\'' || penult == L'\u2019') && last == L's' && kCommonExpansions.find(lowerTyped) == kCommonExpansions.end()) {
             std::wstring base = typed.substr(0, typed.size() - 2);
             std::wstring suffix = typed.substr(typed.size() - 2);
@@ -1209,9 +1209,9 @@ static CorrectionResult correctWordImpl(const std::wstring& typed,
                     return result; // double hyphen "--" inside token: leave untouched
                 }
                 if (isValidHyphenSegment(lowerSeg)) {
-                    if (idx == 0 && cfg.sentenceCorrectionEnabled && isSentenceStart && std::iswlower(seg[0])) {
+                    if (idx == 0 && cfg.sentenceCorrectionEnabled && isSentenceStart && chars::isLower(seg[0])) {
                         std::wstring cap = seg;
-                        cap[0] = std::towupper(cap[0]);
+                        cap[0] = chars::toUpper(cap[0]);
                         rebuilt += cap;
                         anyChanged = true;
                     } else {
@@ -1268,9 +1268,9 @@ static CorrectionResult correctWordImpl(const std::wstring& typed,
             lowerTyped != L"i" && lowerTyped != L"im" && lowerTyped != L"ive" &&
             lowerTyped != L"id" && lowerTyped != L"ill" && lowerTyped != L"i'm" &&
             lowerTyped != L"i've" && lowerTyped != L"i'd" && lowerTyped != L"i'll") {
-            for (auto& c : exp) c = std::towupper(c);
+            for (auto& c : exp) c = chars::toUpper(c);
         } else if ((cfg.sentenceCorrectionEnabled && isSentenceStart) || isCapitalized(typed) || isStickyShift(typed)) {
-            if (!exp.empty()) exp[0] = std::towupper(exp[0]);
+            if (!exp.empty()) exp[0] = chars::toUpper(exp[0]);
         }
         if (exp != typed) {
             result.didCorrect = true;
@@ -1288,29 +1288,29 @@ static CorrectionResult correctWordImpl(const std::wstring& typed,
         if (isInvertedCapsLock(typed, lowerTyped, dict)) {
             result.didCorrect = true;
             result.corrected = lowerTyped;
-            result.corrected[0] = std::towupper(result.corrected[0]);
+            result.corrected[0] = chars::toUpper(result.corrected[0]);
             result.editDistance = 1;
             return result;
         }
         if (isStickyShift(typed) || isStickyShift3(typed, lowerTyped, dict)) {
             result.didCorrect = true;
             result.corrected = lowerTyped;
-            result.corrected[0] = std::towupper(result.corrected[0]);
+            result.corrected[0] = chars::toUpper(result.corrected[0]);
             result.editDistance = 1;
             return result;
         }
-        if (cfg.sentenceCorrectionEnabled && !isAllUpper(typed) && std::iswlower(typed[0]) &&
+        if (cfg.sentenceCorrectionEnabled && !isAllUpper(typed) && chars::isLower(typed[0]) &&
             shouldAutoCapitalizeProperNoun(lowerTyped, cleanPrev)) {
             result.didCorrect = true;
             result.corrected = typed;
-            result.corrected[0] = std::towupper(result.corrected[0]);
+            result.corrected[0] = chars::toUpper(result.corrected[0]);
             result.editDistance = 0;
             return result;
         }
-        if (cfg.sentenceCorrectionEnabled && isSentenceStart && std::iswlower(typed[0])) {
+        if (cfg.sentenceCorrectionEnabled && isSentenceStart && chars::isLower(typed[0])) {
             result.didCorrect = true;
             result.corrected = typed;
-            result.corrected[0] = std::towupper(result.corrected[0]);
+            result.corrected[0] = chars::toUpper(result.corrected[0]);
             result.editDistance = 0;
             return result;
         }
@@ -1320,10 +1320,10 @@ static CorrectionResult correctWordImpl(const std::wstring& typed,
     }
 
     if (typed.size() <= 2) {
-        if (cfg.sentenceCorrectionEnabled && isSentenceStart && std::iswlower(typed[0])) {
+        if (cfg.sentenceCorrectionEnabled && isSentenceStart && chars::isLower(typed[0])) {
             result.didCorrect = true;
             result.corrected = typed;
-            result.corrected[0] = std::towupper(result.corrected[0]);
+            result.corrected[0] = chars::toUpper(result.corrected[0]);
             result.editDistance = 0;
             return result;
         }
@@ -1344,7 +1344,7 @@ static CorrectionResult correctWordImpl(const std::wstring& typed,
         result.corrected = applyCasing(collapsed, typed);
         if (cfg.sentenceCorrectionEnabled && !result.corrected.empty() &&
             (isSentenceStart || (!isAllUpper(typed) && shouldAutoCapitalizeProperNoun(collapsed, cleanPrev)))) {
-            result.corrected[0] = std::towupper(result.corrected[0]);
+            result.corrected[0] = chars::toUpper(result.corrected[0]);
         }
         result.editDistance = 1;
         return result;
@@ -1357,7 +1357,7 @@ static CorrectionResult correctWordImpl(const std::wstring& typed,
 
     bool isAllAlpha = true;
     for (wchar_t c : lowerTyped) {
-        if (!std::iswalpha(c)) {
+        if (!chars::isAlpha(c)) {
             isAllAlpha = false;
             break;
         }
@@ -1386,15 +1386,15 @@ static CorrectionResult correctWordImpl(const std::wstring& typed,
             if (isStickyShift(typed) || isStickyShift3(typed, lowerTyped, dict)) {
                 result.didCorrect = true;
                 result.corrected = lowerTyped;
-                result.corrected[0] = std::towupper(result.corrected[0]);
+                result.corrected[0] = chars::toUpper(result.corrected[0]);
                 result.editDistance = 1;
                 return result;
             }
-            if (cfg.sentenceCorrectionEnabled && !isAllUpper(typed) && std::iswlower(typed[0]) &&
+            if (cfg.sentenceCorrectionEnabled && !isAllUpper(typed) && chars::isLower(typed[0]) &&
                 (isSentenceStart || shouldAutoCapitalizeProperNoun(lowerTyped, cleanPrev))) {
                 result.didCorrect = true;
                 result.corrected = typed;
-                result.corrected[0] = std::towupper(result.corrected[0]);
+                result.corrected[0] = chars::toUpper(result.corrected[0]);
                 result.editDistance = 0;
                 return result;
             }
@@ -1462,7 +1462,7 @@ static CorrectionResult correctWordImpl(const std::wstring& typed,
     size_t camelCaseSplit = 0;
     bool hasCamelCase = false;
     for (size_t i = 1; i < typed.size(); ++i) {
-        if (std::iswlower(typed[i - 1]) && std::iswupper(typed[i])) {
+        if (chars::isLower(typed[i - 1]) && chars::isUpper(typed[i])) {
             hasCamelCase = true;
             camelCaseSplit = i;
             break;
@@ -1588,10 +1588,10 @@ static CorrectionResult correctWordImpl(const std::wstring& typed,
         if (c1 == L"i") {
             c1 = L"I";
         } else if (isAllUpper(typed)) {
-            for (auto& c : c1) c = std::towupper(c);
+            for (auto& c : c1) c = chars::toUpper(c);
         } else if ((cfg.sentenceCorrectionEnabled && (isSentenceStart || shouldAutoCapitalizeProperNoun(lowerC1, cleanPrev))) ||
                    isCapitalized(typed) || isStickyShift(typed)) {
-            if (!c1.empty()) c1[0] = std::towupper(c1[0]);
+            if (!c1.empty()) c1[0] = chars::toUpper(c1[0]);
         }
 
         if (c2 == L"i") {
@@ -1605,9 +1605,9 @@ static CorrectionResult correctWordImpl(const std::wstring& typed,
         } else if (c2 == L"ill") {
             c2 = L"I'll";
         } else if (isAllUpper(typed)) {
-            for (auto& c : c2) c = std::towupper(c);
+            for (auto& c : c2) c = chars::toUpper(c);
         } else if (cfg.sentenceCorrectionEnabled && shouldAutoCapitalizeProperNoun(lowerC2, lowerC1)) {
-            if (!c2.empty()) c2[0] = std::towupper(c2[0]);
+            if (!c2.empty()) c2[0] = chars::toUpper(c2[0]);
         }
 
         result.corrected = c1 + L" " + c2;
@@ -1619,16 +1619,16 @@ static CorrectionResult correctWordImpl(const std::wstring& typed,
         result.corrected = applyCasing(best->term, typed);
         if (cfg.sentenceCorrectionEnabled && !result.corrected.empty() &&
             (isSentenceStart || (!isAllUpper(typed) && shouldAutoCapitalizeProperNoun(best->term, cleanPrev)))) {
-            result.corrected[0] = std::towupper(result.corrected[0]);
+            result.corrected[0] = chars::toUpper(result.corrected[0]);
         }
         result.editDistance = best->distance;
         return result;
     }
 
-    if (cfg.sentenceCorrectionEnabled && isSentenceStart && std::iswlower(typed[0])) {
+    if (cfg.sentenceCorrectionEnabled && isSentenceStart && chars::isLower(typed[0])) {
         result.didCorrect = true;
         result.corrected = typed;
-        result.corrected[0] = std::towupper(result.corrected[0]);
+        result.corrected[0] = chars::toUpper(result.corrected[0]);
         result.editDistance = 0;
         return result;
     }

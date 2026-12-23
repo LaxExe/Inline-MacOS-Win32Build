@@ -1,4 +1,5 @@
 #include "core/reliability/privacy_logger.h"
+#include "core/platform/app_paths.h"
 #include <chrono>
 #include <filesystem>
 #include <iostream>
@@ -16,10 +17,9 @@ PrivacyLogger::~PrivacyLogger() {
 
 void PrivacyLogger::init(const std::string& appName) {
     std::lock_guard<std::mutex> lock(mutex_);
-    const char* home = getenv("HOME");
-    std::string homeDir = home ? home : ".";
-    logDir_ = homeDir + "/Library/Logs/" + appName;
-    std::filesystem::create_directories(logDir_);
+    logDir_ = appLogDirectory(appName);
+    std::error_code ec; // an unwritable log folder must never stop the app from starting
+    std::filesystem::create_directories(logDir_, ec);
 
     safeLogFile_.open(logDir_ + "/app.log", std::ios::out | std::ios::app);
 }

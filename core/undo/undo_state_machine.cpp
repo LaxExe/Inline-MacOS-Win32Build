@@ -1,11 +1,11 @@
 #include "core/undo/undo_state_machine.h"
-#include <cwctype>
+#include "core/text/chars.h"
 
 static std::wstring toLowerKey(const std::wstring& s) {
     std::wstring out;
     out.reserve(s.size());
     for (wchar_t c : s) {
-        out.push_back(static_cast<wchar_t>(std::towlower(c)));
+        out.push_back(static_cast<wchar_t>(chars::toLower(c)));
     }
     return out;
 }

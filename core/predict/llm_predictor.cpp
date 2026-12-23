@@ -1,4 +1,5 @@
 #include "core/predict/llm_predictor.h"
+#include "core/text/utf.h"
 #include "core/predict/token_healing.h"
 #include "core/predict/suggestion_filter.h"
 #include <chrono>
@@ -10,49 +11,8 @@
 #include "llama.h"
 #endif
 
-std::string LlmPredictor::wstringToUtf8(const std::wstring& ws) {
-    std::string out;
-    out.reserve(ws.size());
-    for (wchar_t wc : ws) {
-        uint32_t cp = static_cast<uint32_t>(wc);
-        if (cp < 0x80) {
-            out.push_back(static_cast<char>(cp));
-        } else if (cp < 0x800) {
-            out.push_back(static_cast<char>(0xC0 | (cp >> 6)));
-            out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
-        } else if (cp < 0x10000) {
-            out.push_back(static_cast<char>(0xE0 | (cp >> 12)));
-            out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
-            out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
-        }
-    }
-    return out;
-}
-
-std::wstring LlmPredictor::utf8ToWstring(const std::string& s) {
-    std::wstring ws;
-    ws.reserve(s.size());
-    size_t i = 0;
-    const size_t len = s.size();
-    while (i < len) {
-        unsigned char c = static_cast<unsigned char>(s[i]);
-        if (c < 0x80) {
-            ws.push_back(static_cast<wchar_t>(c));
-            i += 1;
-        } else if ((c & 0xE0) == 0xC0 && i + 1 < len) {
-            wchar_t wc = ((c & 0x1F) << 6) | (s[i + 1] & 0x3F);
-            ws.push_back(wc);
-            i += 2;
-        } else if ((c & 0xF0) == 0xE0 && i + 2 < len) {
-            wchar_t wc = ((c & 0x0F) << 12) | ((s[i + 1] & 0x3F) << 6) | (s[i + 2] & 0x3F);
-            ws.push_back(wc);
-            i += 3;
-        } else {
-            i += 4;
-        }
-    }
-    return ws;
-}
+std::string LlmPredictor::wstringToUtf8(const std::wstring& ws) { return wideToUtf8(ws); }
+std::wstring LlmPredictor::utf8ToWstring(const std::string& s) { return utf8ToWide(s); }
 
 #if defined(INLINE_ENABLE_LLAMA)
 static void silentLlamaLog(enum ggml_log_level level, const char* text, void* user_data) {

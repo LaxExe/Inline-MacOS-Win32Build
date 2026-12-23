@@ -1,5 +1,5 @@
 #include "core/predict/suggestion_filter.h"
-#include <cwctype>
+#include "core/text/chars.h"
 #include <unordered_set>
 #include <algorithm>
 
@@ -17,8 +17,8 @@ static std::vector<std::wstring> splitLowerAlphaTokens(const std::wstring& s) {
     std::vector<std::wstring> tokens;
     std::wstring cur;
     for (wchar_t c : s) {
-        if (std::iswalpha(c)) {
-            cur.push_back(static_cast<wchar_t>(std::towlower(c)));
+        if (chars::isAlpha(c)) {
+            cur.push_back(static_cast<wchar_t>(chars::toLower(c)));
         } else if (!cur.empty()) {
             tokens.push_back(std::move(cur));
             cur.clear();
@@ -35,8 +35,8 @@ bool isSuggestionSafe(const std::wstring& suggestion, const std::wstring& recent
     int consecutiveDigits = 0;
     for (wchar_t c : suggestion) {
         if (c == L'@') return false; // Email pattern
-        if (std::iswalpha(c)) hasAlpha = true;
-        if (std::iswdigit(c)) {
+        if (chars::isAlpha(c)) hasAlpha = true;
+        if (chars::isDigit(c)) {
             if (++consecutiveDigits >= 5) return false; // Phone / OTP / card pattern
         } else {
             consecutiveDigits = 0;
@@ -46,7 +46,7 @@ bool isSuggestionSafe(const std::wstring& suggestion, const std::wstring& recent
 
     std::wstring lowerSug;
     lowerSug.reserve(suggestion.size());
-    for (wchar_t c : suggestion) lowerSug.push_back(static_cast<wchar_t>(std::towlower(c)));
+    for (wchar_t c : suggestion) lowerSug.push_back(static_cast<wchar_t>(chars::toLower(c)));
     if (lowerSug.find(L"http://") != std::wstring::npos ||
         lowerSug.find(L"https://") != std::wstring::npos ||
         lowerSug.find(L"www.") != std::wstring::npos) {

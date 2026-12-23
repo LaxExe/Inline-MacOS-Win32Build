@@ -1,99 +1,58 @@
-# tests/CMakeLists.txt
+# Every test runs from the build root, where the dictionaries are copied.
+function(inline_test name target)
+    cmake_parse_arguments(T "" "" "SOURCES;LIBS" ${ARGN})
+    add_executable(${target} ${T_SOURCES})
+    target_link_libraries(${target} PRIVATE ${T_LIBS} GTest::gtest_main)
+    add_test(NAME ${name} COMMAND ${target} WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+endfunction()
 
-set(PLATFORM_LIB mac_platform_lib)
+# --- Shared engine: identical on every platform ---
+inline_test(Smoke.HarnessRuns  test_smoke              SOURCES unit/test_smoke.cpp)
+inline_test(Tier1Test          test_tier1              SOURCES unit/test_tier1.cpp              LIBS core_lib)
+inline_test(BufferGate         test_buffer_suppression SOURCES unit/test_buffer_suppression.cpp LIBS core_lib)
+inline_test(WordBoundary       test_word_boundary      SOURCES unit/test_word_boundary.cpp      LIBS core_lib)
+inline_test(SentenceTracker    test_sentence_tracker   SOURCES unit/test_sentence_tracker.cpp   LIBS core_lib)
+inline_test(TokenValidation    test_injection_token    SOURCES unit/test_injection_token.cpp    LIBS core_lib)
+inline_test(PriorityQueue      test_injection_priority SOURCES unit/test_injection_priority.cpp LIBS core_lib)
+inline_test(UndoStateMachine   test_undo_state_machine SOURCES unit/test_undo_state_machine.cpp LIBS core_lib)
+inline_test(ConfigPersistence  test_config_persistence SOURCES unit/test_config_persistence.cpp LIBS core_lib)
+inline_test(CircuitBreaker     test_circuit_breaker    SOURCES unit/test_circuit_breaker.cpp    LIBS core_lib)
+inline_test(EngineMode         test_engine_mode        SOURCES unit/test_engine_mode.cpp        LIBS core_lib)
+inline_test(GhostText          test_ghost_text         SOURCES unit/test_ghost_text.cpp         LIBS core_lib)
+inline_test(TextAndConfig      test_text_and_config    SOURCES unit/test_text_and_config.cpp    LIBS core_lib)
 
-add_executable(test_smoke unit/test_smoke.cpp)
-target_link_libraries(test_smoke PRIVATE GTest::gtest_main)
-add_test(NAME Smoke.HarnessRuns COMMAND test_smoke)
+# The typing engine suite includes the fuzzer, so it is split into shards that ctest -j runs side by side.
+add_executable(test_typing_engine unit/test_typing_engine.cpp)
+target_link_libraries(test_typing_engine PRIVATE core_lib GTest::gtest_main)
+foreach(shard RANGE 0 3)
+    add_test(NAME TypingEngine.${shard} COMMAND test_typing_engine WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+    set_tests_properties(TypingEngine.${shard} PROPERTIES
+        ENVIRONMENT "GTEST_TOTAL_SHARDS=4;GTEST_SHARD_INDEX=${shard}")
+endforeach()
 
-# Stage 1
-add_executable(test_tier1 unit/test_tier1.cpp)
-target_link_libraries(test_tier1 PRIVATE core_lib GTest::gtest_main)
-add_test(NAME Tier1Test COMMAND test_tier1)
+# Every correction in a 30,000 line transcript must match the reference recorded from the Mac app.
+add_test(NAME GoldenParity COMMAND ${CMAKE_COMMAND}
+    -DGEN=$<TARGET_FILE:golden_gen> -DDICTS=${CMAKE_SOURCE_DIR}/dictionaries
+    -DOUT=${CMAKE_BINARY_DIR}/golden_actual.tsv -DEXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/golden/golden.sha256
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/golden/check.cmake)
 
-# Stage 2
-add_executable(test_permission_flow unit/test_permission_flow.cpp)
-target_link_libraries(test_permission_flow PRIVATE ${PLATFORM_LIB} GTest::gtest_main)
-add_test(NAME PermissionFlow COMMAND test_permission_flow)
-
-# Stage 3
-add_executable(test_hook_filter unit/test_hook_filter.cpp)
-target_link_libraries(test_hook_filter PRIVATE ${PLATFORM_LIB} GTest::gtest_main)
-add_test(NAME HookFilter COMMAND test_hook_filter)
-
-# Stage 4
-add_executable(test_secure_field_classifier unit/test_secure_field_classifier.cpp)
-target_link_libraries(test_secure_field_classifier PRIVATE ${PLATFORM_LIB} GTest::gtest_main)
-add_test(NAME SecureFieldClassifier COMMAND test_secure_field_classifier)
-
-add_executable(test_buffer_suppression unit/test_buffer_suppression.cpp)
-target_link_libraries(test_buffer_suppression PRIVATE core_lib GTest::gtest_main)
-add_test(NAME BufferGate COMMAND test_buffer_suppression)
-
-# Stage 5
-add_executable(test_word_boundary unit/test_word_boundary.cpp)
-target_link_libraries(test_word_boundary PRIVATE core_lib GTest::gtest_main)
-add_test(NAME WordBoundary COMMAND test_word_boundary)
-
-add_executable(test_sentence_tracker unit/test_sentence_tracker.cpp)
-target_link_libraries(test_sentence_tracker PRIVATE core_lib GTest::gtest_main)
-add_test(NAME SentenceTracker COMMAND test_sentence_tracker)
-
-# Stage 6
-add_executable(test_injection_token unit/test_injection_token.cpp)
-target_link_libraries(test_injection_token PRIVATE core_lib GTest::gtest_main)
-add_test(NAME TokenValidation COMMAND test_injection_token)
-
-add_executable(test_injection_priority unit/test_injection_priority.cpp)
-target_link_libraries(test_injection_priority PRIVATE core_lib GTest::gtest_main)
-add_test(NAME PriorityQueue COMMAND test_injection_priority)
-
-# Stage 7
-add_executable(test_undo_state_machine unit/test_undo_state_machine.cpp)
-target_link_libraries(test_undo_state_machine PRIVATE core_lib GTest::gtest_main)
-add_test(NAME UndoStateMachine COMMAND test_undo_state_machine)
-
-# Stage 8
-add_executable(test_config_persistence unit/test_config_persistence.cpp)
-target_link_libraries(test_config_persistence PRIVATE core_lib GTest::gtest_main)
-add_test(NAME ConfigPersistence COMMAND test_config_persistence)
-
-# Stage 9
-add_executable(test_tray_state unit/test_tray_state.cpp)
-target_link_libraries(test_tray_state PRIVATE gui_lib GTest::gtest_main)
-add_test(NAME TrayState COMMAND test_tray_state)
-
-# Stage 10
-add_executable(test_settings_binding unit/test_settings_binding.cpp)
-target_link_libraries(test_settings_binding PRIVATE gui_lib GTest::gtest_main)
-add_test(NAME SettingsBinding COMMAND test_settings_binding)
-
-# Stage 11
-add_executable(test_hotkey_blocklist unit/test_hotkey_blocklist.cpp)
-target_link_libraries(test_hotkey_blocklist PRIVATE gui_lib GTest::gtest_main)
-add_test(NAME HotkeyBlocklist COMMAND test_hotkey_blocklist)
-
-# Stage 12
-add_executable(test_circuit_breaker unit/test_circuit_breaker.cpp)
-target_link_libraries(test_circuit_breaker PRIVATE core_lib GTest::gtest_main)
-add_test(NAME CircuitBreaker COMMAND test_circuit_breaker)
-
-add_executable(test_engine_mode unit/test_engine_mode.cpp)
-target_link_libraries(test_engine_mode PRIVATE core_lib GTest::gtest_main)
-add_test(NAME EngineMode COMMAND test_engine_mode)
-
-add_executable(test_ghost_text unit/test_ghost_text.cpp)
-target_link_libraries(test_ghost_text PRIVATE core_lib GTest::gtest_main)
-add_test(NAME GhostText COMMAND test_ghost_text)
-
-# Integration tests
-if(APPLE AND NOT BUILD_WINDOWS)
-    add_executable(hook_synth_test integration/mac/hook_synth_test.mm)
-    target_link_libraries(hook_synth_test PRIVATE mac_platform_lib GTest::gtest_main)
-    add_test(NAME HookIntegration COMMAND hook_synth_test)
-
-    add_executable(injector_synth_test integration/mac/injector_synth_test.mm)
-    target_link_libraries(injector_synth_test PRIVATE mac_platform_lib GTest::gtest_main)
-    add_test(NAME InjectorIntegration COMMAND injector_synth_test)
+if(INLINE_BUILD_GUI)
+    inline_test(TrayState       test_tray_state       SOURCES unit/test_tray_state.cpp       LIBS gui_lib)
+    inline_test(SettingsBinding test_settings_binding SOURCES unit/test_settings_binding.cpp LIBS gui_lib)
+    inline_test(HotkeyBlocklist test_hotkey_blocklist SOURCES unit/test_hotkey_blocklist.cpp LIBS gui_lib)
 endif()
 
+if(APPLE)
+    inline_test(PermissionFlow        test_permission_flow         SOURCES unit/test_permission_flow.cpp         LIBS mac_platform_lib)
+    inline_test(HookFilter            test_hook_filter             SOURCES unit/test_hook_filter.cpp             LIBS mac_platform_lib)
+    inline_test(SecureFieldClassifier test_secure_field_classifier SOURCES unit/test_secure_field_classifier.cpp LIBS mac_platform_lib)
+    inline_test(HookIntegration       hook_synth_test              SOURCES integration/mac/hook_synth_test.mm     LIBS mac_platform_lib)
+    inline_test(InjectorIntegration   injector_synth_test          SOURCES integration/mac/injector_synth_test.mm LIBS mac_platform_lib)
+elseif(WIN32)
+    inline_test(WinPlatformUnits test_win_platform SOURCES unit/test_win_platform.cpp LIBS win_platform_lib)
+    # Drives the real keyboard hook against real windows. Needs an interactive desktop, and exclusive use of it.
+    add_executable(e2e_typing integration/win/e2e_typing.cpp)
+    target_link_libraries(e2e_typing PRIVATE win_platform_lib GTest::gtest)
+    add_test(NAME WindowsEndToEnd COMMAND e2e_typing WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+    set_tests_properties(WindowsEndToEnd PROPERTIES RUN_SERIAL TRUE TIMEOUT 240)
+endif()

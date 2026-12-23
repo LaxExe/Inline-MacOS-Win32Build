@@ -1,6 +1,8 @@
 # core/CMakeLists.txt
 
 add_library(core_lib STATIC
+    text/utf.cpp
+    platform/app_paths.cpp
     buffers/buffer_gate.cpp
     buffers/sentence_tracker.cpp
     buffers/word_boundary.cpp
@@ -13,6 +15,8 @@ add_library(core_lib STATIC
     reliability/circuit_breaker.cpp
     reliability/engine_mode.cpp
     reliability/privacy_logger.cpp
+    engine/typing_engine.cpp
+    engine/typing_engine_ghost.cpp
     ghost/ghost_layout.cpp
     ghost/ghost_session.cpp
     predict/token_healing.cpp

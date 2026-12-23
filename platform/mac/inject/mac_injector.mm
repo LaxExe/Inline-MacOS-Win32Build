@@ -153,7 +153,7 @@ int MacInjector::getValidToken(InjectionOp::Source source) const {
     return 0;
 }
 
-void MacInjector::executeImmediate(const InjectionOp& op) {
+bool MacInjector::executeImmediate(const InjectionOp& op) {
     switch (op.type) {
         case InjectionOp::BACKSPACE_N:
             postBackspaces(op.count);
@@ -168,6 +168,7 @@ void MacInjector::executeImmediate(const InjectionOp& op) {
         case InjectionOp::MOVE_CARET:
             break;
     }
+    return true;
 }
 
 static CGKeyCode charToKeyCode(wchar_t ch) {

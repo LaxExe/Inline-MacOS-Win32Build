@@ -10,6 +10,7 @@ enum class KeyCode : uint32_t {
     Return, Tab, Space, Backspace, Escape,
     LeftArrow, RightArrow, UpArrow, DownArrow,
     F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12,
+    Home, End, PageUp, PageDown, // append only: values are persisted in config.json
     Unknown = 9999
 };
 

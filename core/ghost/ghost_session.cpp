@@ -1,28 +1,25 @@
 #include "core/ghost/ghost_session.h"
+#include "core/text/chars.h"
 #include "core/predict/suggestion_filter.h"
-#include <cwctype>
 
-static bool isMatchingAcceptKeyCode(int64_t macKeyCode, KeyCode acceptKey) {
-    if (acceptKey == KeyCode::RightArrow) {
-        return macKeyCode == 124; // kVK_RightArrow
-    }
-    return macKeyCode == 48; // kVK_Tab
+static bool isAcceptKey(KeyCode key, KeyCode acceptKey) {
+    return key == (acceptKey == KeyCode::RightArrow ? KeyCode::RightArrow : KeyCode::Tab);
 }
 
 bool GhostSession::shouldSwallowKey(
-    int64_t macKeyCode,
-    uint64_t macFlags,
+    KeyCode key,
+    ModifierFlags mods,
     bool isAutorepeat,
-    bool isActiveTap,
+    bool canSwallow,
     KeyCode acceptKey,
     int64_t nowNs
 ) const {
-    if (!isActiveTap) return false;
+    if (!canSwallow) return false;
 
     // Suppress held-down Tab autorepeat for 500 ms right after accepting a suggestion
     constexpr int64_t kAutorepeatGuardNs = 500LL * 1000000LL;
     int64_t lastAccept = lastAcceptTimeNs_.load(std::memory_order_relaxed);
-    if (isAutorepeat && isMatchingAcceptKeyCode(macKeyCode, acceptKey) &&
+    if (isAutorepeat && isAcceptKey(key, acceptKey) &&
         lastAccept > 0 && (nowNs - lastAccept) <= kAutorepeatGuardNs) {
         return true;
     }
@@ -30,11 +27,9 @@ bool GhostSession::shouldSwallowKey(
     if (!visible_.load(std::memory_order_acquire)) return false;
     if (isAutorepeat) return false;
 
-    // Check modifier flags: Shift (1<<17), Ctrl (1<<18), Option (1<<19), Cmd (1<<20)
-    constexpr uint64_t kModMask = (1ULL << 17) | (1ULL << 18) | (1ULL << 19) | (1ULL << 20);
-    if ((macFlags & kModMask) != 0) return false;
+    if (mods != Mod::None) return false;
 
-    return isMatchingAcceptKeyCode(macKeyCode, acceptKey);
+    return isAcceptKey(key, acceptKey);
 }
 
 bool GhostSession::consumeAccept(
@@ -76,7 +71,7 @@ bool GhostSession::onCharacterTyped(wchar_t ch, std::wstring& outRemaining) {
 
     if (visible_.load(std::memory_order_relaxed) && !visibleText_.empty()) {
         wchar_t expected = visibleText_.front();
-        if (std::towlower(expected) == std::towlower(ch)) {
+        if (chars::toLower(expected) == chars::toLower(ch)) {
             visibleText_.erase(visibleText_.begin());
             generation_.fetch_add(1, std::memory_order_acq_rel);
             if (visibleText_.empty()) {
@@ -90,7 +85,7 @@ bool GhostSession::onCharacterTyped(wchar_t ch, std::wstring& outRemaining) {
         // If visibleText_ starts with a space (e.g. " steps") because it was a next-word prediction,
         // and the user types the first letter of that word ('s') without explicitly pressing space first:
         if (expected == L' ' && visibleText_.size() >= 2 &&
-            std::towlower(visibleText_[1]) == std::towlower(ch)) {
+            chars::toLower(visibleText_[1]) == chars::toLower(ch)) {
             // Consume BOTH the leading space and the typed character!
             visibleText_.erase(visibleText_.begin(), visibleText_.begin() + 2);
             generation_.fetch_add(1, std::memory_order_acq_rel);

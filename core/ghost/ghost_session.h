@@ -21,10 +21,10 @@ public:
 
     // Checks whether a physical keyDown should be swallowed (Tab / Right Arrow accept or post-accept Tab repeat)
     bool shouldSwallowKey(
-        int64_t macKeyCode,
-        uint64_t macFlags,
+        KeyCode key,
+        ModifierFlags mods,
         bool isAutorepeat,
-        bool isActiveTap,
+        bool canSwallow,
         KeyCode acceptKey,
         int64_t nowNs
     ) const;
