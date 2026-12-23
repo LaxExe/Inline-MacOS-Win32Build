@@ -102,17 +102,22 @@ void LaptopMockupWidget::paintEvent(QPaintEvent*) {
     p.setPen(Qt::NoPen);
     p.drawRoundedRect(screenRect, 8, 8);
 
-    // Top menu bar line in simulated screen
-    QRectF miniMenuBar(screenRect.left(), screenRect.top(), screenRect.width(), 16);
+    // The strip that holds Inline's icon: menu bar on top on macOS, taskbar at the bottom on Windows
+#ifdef _WIN32
+    const qreal barTop = screenRect.bottom() - 16;
+#else
+    const qreal barTop = screenRect.top();
+#endif
+    QRectF miniMenuBar(screenRect.left(), barTop, screenRect.width(), 16);
     p.setBrush(isDark_ ? QColor(28, 28, 32) : QColor(236, 233, 229));
     p.drawRoundedRect(miniMenuBar, 8, 8);
 
     // Menu bar status icon: vertical bar and green pulse dot
     p.setPen(QPen(isDark_ ? QColor(255, 255, 255) : QColor(30, 30, 30), 1.2));
-    p.drawLine(QPointF(screenRect.right() - 48, screenRect.top() + 4), QPointF(screenRect.right() - 48, screenRect.top() + 12));
+    p.drawLine(QPointF(screenRect.right() - 48, barTop + 4), QPointF(screenRect.right() - 48, barTop + 12));
     p.setBrush(QColor(34, 197, 94));
     p.setPen(Qt::NoPen);
-    p.drawEllipse(QRectF(screenRect.right() - 44, screenRect.top() + 6, 4, 4));
+    p.drawEllipse(QRectF(screenRect.right() - 44, barTop + 6, 4, 4));
 
     // Time label 9:41
     QFont timeFont = p.font();
@@ -120,18 +125,33 @@ void LaptopMockupWidget::paintEvent(QPaintEvent*) {
     timeFont.setWeight(QFont::Medium);
     p.setFont(timeFont);
     p.setPen(isDark_ ? QColor(161, 161, 170) : QColor(110, 105, 100));
-    p.drawText(QRectF(screenRect.right() - 36, screenRect.top() + 1, 30, 14), Qt::AlignCenter, "9:41");
+    p.drawText(QRectF(screenRect.right() - 36, barTop + 1, 30, 14), Qt::AlignCenter, "9:41");
 
     // 3. Simulated Application Window (Notes app)
+#ifdef _WIN32
+    QRectF winRect(screenRect.left() + 20, screenRect.top() + 8, screenRect.width() - 40, screenRect.height() - 32);
+#else
     QRectF winRect(screenRect.left() + 20, screenRect.top() + 24, screenRect.width() - 40, screenRect.height() - 32);
+#endif
     p.setBrush(isDark_ ? QColor(32, 32, 36) : QColor(255, 255, 255));
     p.setPen(QPen(isDark_ ? QColor(50, 50, 56) : QColor(222, 217, 212), 1.0));
     p.drawRoundedRect(winRect, 8, 8);
 
+#ifdef _WIN32
+    // Minimize, maximize, close
+    p.setPen(QPen(isDark_ ? QColor(160, 155, 150) : QColor(120, 115, 110), 1.0));
+    p.setBrush(Qt::NoBrush);
+    const qreal by = winRect.top() + 7, bx = winRect.right() - 46;
+    p.drawLine(QPointF(bx, by + 3), QPointF(bx + 6, by + 3));
+    p.drawRect(QRectF(bx + 16, by, 6, 6));
+    p.drawLine(QPointF(bx + 32, by), QPointF(bx + 38, by + 6));
+    p.drawLine(QPointF(bx + 38, by), QPointF(bx + 32, by + 6));
+#else
     // Traffic lights in window
     p.setBrush(QColor(255, 95, 86)); p.drawEllipse(QRectF(winRect.left() + 8, winRect.top() + 7, 5, 5));
     p.setBrush(QColor(255, 189, 46)); p.drawEllipse(QRectF(winRect.left() + 16, winRect.top() + 7, 5, 5));
     p.setBrush(QColor(39, 201, 63)); p.drawEllipse(QRectF(winRect.left() + 24, winRect.top() + 7, 5, 5));
+#endif
 
     // Window Title
     QFont titleFont = p.font();
@@ -181,7 +201,10 @@ void LaptopMockupWidget::paintEvent(QPaintEvent*) {
     p.drawText(QPointF(wordX + wordW + 3, lineY + 12), suffixText);
 
     // Callout tooltip badge above "Sarah"
-    qreal badgeW = 135.0;
+    QFont badgeFont = p.font();
+    badgeFont.setPixelSize(10);
+    badgeFont.setWeight(QFont::Bold);
+    const qreal badgeW = std::max(135.0, QFontMetricsF(badgeFont).horizontalAdvance(shortcutText_ + " to remember") + 22.0);
     qreal badgeH = 20.0;
     qreal badgeX = wordX + (wordW / 2.0) - (badgeW / 2.0);
     qreal badgeY = lineY - badgeH - 6.0;
@@ -200,9 +223,6 @@ void LaptopMockupWidget::paintEvent(QPaintEvent*) {
     p.drawPath(triangle);
 
     // Badge text: "[Shortcut] to remember"
-    QFont badgeFont = p.font();
-    badgeFont.setPixelSize(10);
-    badgeFont.setWeight(QFont::Bold);
     p.setFont(badgeFont);
     p.setPen(Qt::white);
     p.drawText(badgeRect, Qt::AlignCenter, QString("%1 to remember").arg(shortcutText_));

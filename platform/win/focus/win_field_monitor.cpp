@@ -31,6 +31,23 @@ bool isPopupItem(CONTROLTYPEID type) {
            type == UIA_DataItemControlTypeId || type == UIA_ListControlTypeId || type == UIA_MenuControlTypeId ||
            type == UIA_ToolTipControlTypeId;
 }
+bool isBrowserWindow(HWND hwnd) { // Chrome, Edge, Firefox and every Electron app
+    wchar_t cls[64] = {};
+    if (!hwnd || !GetClassNameW(hwnd, cls, 64)) return false;
+    const std::wstring name = cls;
+    return name.rfind(L"Chrome_WidgetWin", 0) == 0 || name.rfind(L"Mozilla", 0) == 0;
+}
+
+// Browsers build their accessibility tree on demand. Until it is ready they answer with the window or the page
+// instead of the box that really has focus, and that answer always claims "not a password". Do not believe it.
+bool isPlaceholderAnswer(IUIAutomationElement* el, CONTROLTYPEID type) {
+    if (type == UIA_WindowControlTypeId || type == UIA_PaneControlTypeId || type == 0) return true;
+    if (type != UIA_DocumentControlTypeId) return false;
+    ComPtr<IUIAutomationValuePattern> value;
+    BOOL readOnly = TRUE;
+    el->GetCurrentPatternAs(UIA_ValuePatternId, __uuidof(IUIAutomationValuePattern), value.putVoid());
+    return !value || FAILED(value->get_CurrentIsReadOnly(&readOnly)) || readOnly;
+}
 } // namespace
 
 WinFieldMonitor::WinFieldMonitor(Hooks hooks)
@@ -51,7 +68,11 @@ void WinFieldMonitor::stop() {
 
 FieldSafety WinFieldMonitor::fieldSafety() {
     // Focus notifications are asynchronous; this comparison closes the gap right after an app switch.
-    if (GetForegroundWindow() != classifiedWindow_.load(std::memory_order_acquire)) return FieldSafety::Unknown;
+    const HWND fg = GetForegroundWindow();
+    if (fg != classifiedWindow_.load(std::memory_order_acquire)) return FieldSafety::Unknown;
+    // An app can move focus to another of its controls without any key or click. This asks the window manager, not
+    // the app, so it costs about a microsecond and cannot block.
+    if (focusedChild(fg) != classifiedControl_.load(std::memory_order_acquire)) return FieldSafety::Unknown;
     return safety_.load(std::memory_order_acquire);
 }
 
@@ -66,17 +87,23 @@ bool WinFieldMonitor::isAppExcluded(const std::vector<std::string>& apps) {
     return appMatches(app_, apps);
 }
 
-void WinFieldMonitor::markUnknown() {
+void WinFieldMonitor::trace(const char* what) {
+    std::lock_guard<std::mutex> lock(traceMutex_);
+    trace_[traceNext_++ % trace_.size()] = {GetTickCount64(), what};
+}
+
+void WinFieldMonitor::markUnknown(const char* why) {
+    trace(why);
     epoch_.fetch_add(1, std::memory_order_acq_rel);
     safety_.store(FieldSafety::Unknown, std::memory_order_release);
     SetEvent(wake_.get());
 }
 
-void WinFieldMonitor::recheckField() { markUnknown(); }
+void WinFieldMonitor::recheckField() { markUnknown("enter"); }
 
 void WinFieldMonitor::requestProbe(uint64_t jumpId) {
     wantedProbe_.store(jumpId, std::memory_order_release);
-    markUnknown();
+    markUnknown("caret moved");
 }
 
 CaretProbe WinFieldMonitor::probeResult(uint64_t jumpId) {
@@ -91,13 +118,12 @@ void WinFieldMonitor::publish(uint64_t id, CaretProbe probe) {
 }
 
 void WinFieldMonitor::onForegroundChanged() {
-    markUnknown();
+    markUnknown("foreground changed");
     if (hooks_.focusChanged) hooks_.focusChanged();
 }
 
-// Focus moved without any key or click from the user, for example a page moving to its next box. The current
-// classification stands until the worker has looked, which it does immediately.
-void WinFieldMonitor::onFocusEvent() { SetEvent(wake_.get()); }
+// Focus moved without any key or click from the user, for example a page moving to its next box.
+void WinFieldMonitor::onFocusEvent() { markUnknown("focus event"); }
 
 void WinFieldMonitor::workerMain() {
     const bool com = SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED));
@@ -127,6 +153,7 @@ void WinFieldMonitor::inspect(UiaSession& uia, bool settled) {
     const uint64_t epoch = epoch_.load(std::memory_order_acquire);
     const uint64_t probeId = wantedProbe_.load(std::memory_order_acquire);
     const HWND fg = GetForegroundWindow();
+    const HWND control = focusedChild(fg);
 
     FieldSafety verdict = FieldSafety::Unknown;
     CaretProbe probe;
@@ -146,7 +173,7 @@ void WinFieldMonitor::inspect(UiaSession& uia, bool settled) {
                 probe.textBefore = std::move(self.textBefore);
             }
         }
-    } else if (isClassicPasswordBox(focusedChild(fg))) {
+    } else if (isClassicPasswordBox(control)) {
         verdict = FieldSafety::Secure;
         identity = L"classic-password";
     } else if (ComPtr<IUIAutomationElement> el = uia.focusedElement()) {
@@ -156,6 +183,8 @@ void WinFieldMonitor::inspect(UiaSession& uia, bool settled) {
         el->get_CachedControlType(&type);
         if (answered && !password && isPopupItem(type) && !lastElement_.empty()) {
             transientPopup = true;
+        } else if (answered && !password && isBrowserWindow(fg) && isPlaceholderAnswer(el.get(), type)) {
+            // stays Unknown; the worker keeps asking
         } else if (answered) {
             verdict = password ? FieldSafety::Secure : FieldSafety::Safe;
             identity = runtimeIdOf(el.get());
@@ -173,11 +202,19 @@ void WinFieldMonitor::inspect(UiaSession& uia, bool settled) {
     failures_ = (verdict == FieldSafety::Unknown && !transientPopup) ? failures_ + 1 : 0;
 
     // Something moved while we were asking: this answer describes the past. A new wake-up is already queued.
-    if (epoch != epoch_.load(std::memory_order_acquire) || fg != GetForegroundWindow()) {
-        if (fg != GetForegroundWindow()) SetEvent(wake_.get());
+    if (epoch != epoch_.load(std::memory_order_acquire)) { trace("answer outdated"); return; }
+    if (fg != GetForegroundWindow() || control != focusedChild(fg)) {
+        trace("focus moved while asking");
+        SetEvent(wake_.get());
         return;
     }
-    if (transientPopup) return;
+    if (transientPopup) { // still typing in the same field underneath
+        trace("popup item");
+        if (classifiedWindow_.load() == fg && classifiedControl_.load() == control) safety_.store(lastVerdict_, std::memory_order_release);
+        if (epoch != epoch_.load(std::memory_order_acquire)) safety_.store(FieldSafety::Unknown, std::memory_order_release);
+        return;
+    }
+    trace(verdict == FieldSafety::Safe ? "safe" : verdict == FieldSafety::Secure ? "secure" : "unidentified");
 
     const bool newField = verdict != FieldSafety::Unknown && identity != lastElement_;
     if (verdict == FieldSafety::Secure) safety_.store(FieldSafety::Secure, std::memory_order_release);
@@ -186,7 +223,6 @@ void WinFieldMonitor::inspect(UiaSession& uia, bool settled) {
         lastElement_ = identity;
         // Focus moved on its own. Restart caret tracking, unless this very probe was already asking about it.
         if (!settled && !first && probeId != 0 && probeResult(probeId).status != CaretProbe::Status::Pending) {
-            classifiedWindow_.store(fg, std::memory_order_release);
             if (hooks_.focusChanged) hooks_.focusChanged();
             return;
         }
@@ -196,7 +232,9 @@ void WinFieldMonitor::inspect(UiaSession& uia, bool settled) {
           probeResult(probeId).status == CaretProbe::Status::Known)) {
         publish(probeId, std::move(probe));
     }
+    lastVerdict_ = verdict;
     classifiedWindow_.store(fg, std::memory_order_release);
+    classifiedControl_.store(control, std::memory_order_release);
     safety_.store(verdict, std::memory_order_release);
     // markUnknown() may have run between the check above and this store; it must win.
     if (epoch != epoch_.load(std::memory_order_acquire)) safety_.store(FieldSafety::Unknown, std::memory_order_release);
@@ -204,5 +242,13 @@ void WinFieldMonitor::inspect(UiaSession& uia, bool settled) {
 
 std::string WinFieldMonitor::describeForTest() const {
     const FieldSafety s = safety_.load();
-    return s == FieldSafety::Safe ? "safe" : s == FieldSafety::Secure ? "secure" : "unknown";
+    std::string out = s == FieldSafety::Safe ? "safe" : s == FieldSafety::Secure ? "secure" : "unknown";
+    std::lock_guard<std::mutex> lock(traceMutex_);
+    const ULONGLONG now = GetTickCount64();
+    const size_t n = std::min(traceNext_, trace_.size());
+    for (size_t i = traceNext_ - n; i < traceNext_; ++i) {
+        const TraceEntry& e = trace_[i % trace_.size()];
+        out += "\n    -" + std::to_string(now - e.at) + " ms  " + e.what;
+    }
+    return out;
 }

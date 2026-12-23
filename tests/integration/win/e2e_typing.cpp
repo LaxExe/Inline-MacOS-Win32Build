@@ -3,6 +3,7 @@
 #include <gtest/gtest.h>
 #include "platform/win/app/win_runtime.h"
 #include "tests/unit/engine_harness.h"
+#include "core/text/utf.h"
 #include "platform/win/focus/uia_text.h"
 #include <fstream>
 #include <iostream>
@@ -207,7 +208,7 @@ std::wstring focusedText() {
 
 struct RealApps : E2E {
     PROCESS_INFORMATION app = {};
-    void launch(std::wstring cmd, const std::string& exe) {
+    void launch(std::wstring cmd, const std::string& exe, DWORD settleMs = 2500) {
         STARTUPINFOW si = {};
         si.cb = sizeof(si);
         if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &app)) GTEST_SKIP() << "not installed";
@@ -216,7 +217,7 @@ struct RealApps : E2E {
             if (identifyWindow(GetForegroundWindow()).exe == exe) break;
         }
         if (identifyWindow(GetForegroundWindow()).exe != exe) GTEST_SKIP() << exe << " never came to the front";
-        Sleep(2500);
+        Sleep(settleMs);
     }
     void TearDown() override {
         if (!app.hProcess) return;
@@ -240,6 +241,13 @@ struct RealApps : E2E {
         EXPECT_EQ(focusedText(), L"I saw the cat and received it. Ok tr eh");
     }
 };
+
+std::string diagnosis() {
+    if (!E2E::rt) return {};
+    const auto s = E2E::rt->engine().stats();
+    return "corrections=" + std::to_string(s.corrections) + " leftAlone=" + std::to_string(s.skippedUnsafe) + " refused=" +
+           std::to_string(s.injectFailures) + "\n  field: " + E2E::rt->field().describeForTest();
+}
 
 struct Rng {
     uint64_t s;
@@ -474,6 +482,7 @@ struct Ghost : E2E {
 
 TEST_F(Ghost, AppearsBesideTheCaretAndTabAccepts) {
     for (int field : {kRich, kMultiline}) {
+        rt->engine().requestClear(); // a suggestion rejected in one box is not offered again
         focus(field);
         type(L"thank you for ");
         ASSERT_TRUE(waitVisible(true)) << "field " << field;
@@ -538,7 +547,8 @@ TEST_F(Ghost, AutocorrectIsUnaffected) {
     focus(kRich);
     delayMs = 0;
     type(L"I saw teh cat and recieved it. ");
-    EXPECT_EQ(textOf(kRich), L"I saw the cat and received it. ");
+    const std::string why = diagnosis();
+    EXPECT_EQ(textOf(kRich), L"I saw the cat and received it. ") << why;
 }
 TEST_F(Ghost, LocalModelAnswersAndSurvivesItsProcessDying) {
     if (!rt->predictor().isModelAvailable()) GTEST_SKIP() << "model not bundled in this build";
@@ -570,6 +580,25 @@ TEST_F(RealApps, Edge) {
     launch(L"\"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe\" --no-first-run --no-default-browser-check "
            L"--disable-sync --user-data-dir=\"" + dir + L"\\edge-profile\" --app=\"file:///" + dir + L"/e2e_page.html\"", "msedge.exe");
     if (!IsSkipped()) exercise();
+}
+// The page has just loaded and the browser has not built its accessibility tree yet: the riskiest moment.
+TEST_F(RealApps, EdgePasswordBoxOnAFreshPage) {
+    std::ofstream("e2e_pw.html") << "<!doctype html><title>start</title><input id=p type=password autofocus>"
+                                    "<script>p.oninput=()=>document.title='pw:'+p.value</script>";
+    wchar_t cwd[1024];
+    GetCurrentDirectoryW(1024, cwd);
+    const std::wstring dir = cwd;
+    launch(L"\"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe\" --no-first-run --no-default-browser-check "
+           L"--disable-sync --user-data-dir=\"" + dir + L"\\edge-profile-pw\" --app=\"file:///" + dir + L"/e2e_pw.html\"", "msedge.exe", 900);
+    if (IsSkipped()) return;
+    type(L"teh recieve! teh ");
+    wchar_t title[512] = {};
+    for (int i = 0; i < 40 && std::wstring(title).find(L"pw:teh recieve! teh ") == std::wstring::npos; ++i) {
+        Sleep(50);
+        GetWindowTextW(GetForegroundWindow(), title, 512);
+    }
+    EXPECT_NE(std::wstring(title).find(L"pw:teh recieve! teh "), std::wstring::npos) << "title: " << wideToUtf8(title);
+    if (rt) EXPECT_TRUE(rt->engine().trackedTextForTest().empty());
 }
 TEST_F(RealApps, Notepad) {
     launch(L"notepad.exe", "notepad.exe");

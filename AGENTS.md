@@ -2,6 +2,8 @@
 
 This file serves as the definitive reference for AI assistants working on this codebase. It documents all commands, workflows, design constraints, and architectural guidelines for **Inline**.
 
+> **Windows**: this branch builds both apps from one tree. Read [`WINDOWS.md`](WINDOWS.md) before touching `platform/win/` or `core/engine/`. Typing behaviour belongs in `core/engine/typing_engine.cpp`, never in `gui/`.
+
 ---
 
 ## 1. Quick Command Cheat Sheet
