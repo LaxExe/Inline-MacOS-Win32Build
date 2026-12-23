@@ -45,7 +45,16 @@ private:
 
     std::vector<std::pair<std::wstring, int64_t>> wordList_;
     std::unordered_map<std::wstring, uint32_t> words_;
+
+    // Maps every "word with up to two letters removed" to the words it came from. There are about two million such
+    // pairs, so they are packed into one sorted array of (40-bit hash, 24-bit word id) instead of a hash map, which
+    // takes roughly a tenth of the memory. A hash collision only adds a candidate that the edit distance check then
+    // rejects. Words learned while running go to the small map.
+    std::vector<uint64_t> deleteIndex_;
     std::unordered_map<std::wstring, std::vector<uint32_t>> deletes_;
+    bool bulkLoading_ = false;
+    void addDelete(const std::wstring& key, uint32_t wordId);
+    template <typename Fn> void forEachDeleteMatch(const std::wstring& key, Fn&& fn) const;
     std::unordered_map<std::wstring, std::vector<uint32_t>> prefixIndex_;
     std::unordered_map<std::string, int64_t> bigrams_;
     struct NextWordBucket {

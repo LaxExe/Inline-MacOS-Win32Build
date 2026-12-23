@@ -167,6 +167,12 @@ bool MainTrayApp::initEngine() {
     }
     pushConfig();
     const bool ok = runtime_->start();
+#ifdef _WIN32
+    { // keep "Start with Windows" in step with the setting, including after the app moves or is reinstalled
+        std::lock_guard<std::mutex> lock(configMutex);
+        if (sharedConfig.launchAtLogin != isLaunchAtLoginEnabled()) setLaunchAtLogin(sharedConfig.launchAtLogin);
+    }
+#endif
 
     const ModifierFlags mods = Mod::Cmd | Mod::Option | Mod::Shift;
     runtime_->registerHotkey(KeyCode::K, mods, [this]() {

@@ -129,15 +129,45 @@ SymSpellDict::SymSpellDict(int maxEditDistance, int prefixLength)
     : maxEditDistance_(maxEditDistance), prefixLength_(prefixLength) {
     wordList_.reserve(85000);
     words_.reserve(85000);
-    deletes_.reserve(300000);
     seenStamp_.reserve(85000);
+}
+
+static constexpr int kIdBits = 24;
+
+static uint64_t deleteKey(const std::wstring& s) {
+    uint64_t h = 1469598103934665603ULL; // FNV-1a over code units, so the result is the same on every platform
+    for (wchar_t c : s) {
+        h ^= static_cast<uint32_t>(c);
+        h *= 1099511628211ULL;
+    }
+    h ^= h >> 29;
+    h *= 0xBF58476D1CE4E5B9ULL;
+    return h & ~((1ULL << kIdBits) - 1);
+}
+
+void SymSpellDict::addDelete(const std::wstring& key, uint32_t wordId) {
+    if (bulkLoading_ && wordId < (1u << kIdBits)) deleteIndex_.push_back(deleteKey(key) | wordId);
+    else deletes_[key].push_back(wordId);
+}
+
+template <typename Fn>
+void SymSpellDict::forEachDeleteMatch(const std::wstring& key, Fn&& fn) const {
+    const uint64_t h = deleteKey(key);
+    constexpr uint64_t kIdMask = (1ULL << kIdBits) - 1;
+    for (auto it = std::lower_bound(deleteIndex_.begin(), deleteIndex_.end(), h);
+         it != deleteIndex_.end() && (*it & ~kIdMask) == h; ++it) {
+        fn(static_cast<uint32_t>(*it & kIdMask));
+    }
+    if (deletes_.empty()) return;
+    const auto extra = deletes_.find(key);
+    if (extra != deletes_.end()) for (uint32_t id : extra->second) fn(id);
 }
 
 void SymSpellDict::createDeletes(uint32_t wordId) {
     const std::wstring& word = wordList_[wordId].first;
     std::wstring prefix = word.substr(0, std::min<size_t>(word.size(), prefixLength_));
     if (maxEditDistance_ <= 2) {
-        deletes_[prefix].push_back(wordId);
+        addDelete(prefix, wordId);
         const size_t n = prefix.size();
         for (size_t i = 0; i < n; ++i) {
             if (i > 0 && prefix[i] == prefix[i - 1]) continue;
@@ -145,7 +175,7 @@ void SymSpellDict::createDeletes(uint32_t wordId) {
             del1.reserve(n - 1);
             del1.append(prefix, 0, i);
             del1.append(prefix, i + 1, n - i - 1);
-            deletes_[del1].push_back(wordId);
+            addDelete(del1, wordId);
 
             if (maxEditDistance_ >= 2 && !del1.empty()) {
                 const size_t m = del1.size();
@@ -155,7 +185,7 @@ void SymSpellDict::createDeletes(uint32_t wordId) {
                     del2.reserve(m - 1);
                     del2.append(del1, 0, j);
                     del2.append(del1, j + 1, m - j - 1);
-                    deletes_[del2].push_back(wordId);
+                    addDelete(del2, wordId);
                 }
             }
         }
@@ -164,7 +194,7 @@ void SymSpellDict::createDeletes(uint32_t wordId) {
         delSet.insert(prefix);
         getDeletes(prefix, maxEditDistance_, delSet);
         for (const auto& del : delSet) {
-            deletes_[del].push_back(wordId);
+            addDelete(del, wordId);
         }
     }
 }
@@ -291,6 +321,9 @@ bool SymSpellDict::loadDictionary(const std::string& corpusPath, int termIndex, 
         return false;
     }
 
+    bulkLoading_ = true;
+    if (deleteIndex_.empty()) deleteIndex_.reserve(2200000);
+    const size_t alreadySorted = deleteIndex_.size();
     std::string line;
     while (std::getline(file, line)) {
         if (line.empty()) continue;
@@ -317,6 +350,10 @@ bool SymSpellDict::loadDictionary(const std::string& corpusPath, int termIndex, 
         addWord(wterm, count);
     }
 
+    bulkLoading_ = false;
+    const auto added = deleteIndex_.begin() + static_cast<std::ptrdiff_t>(alreadySorted);
+    std::sort(added, deleteIndex_.end());
+    std::inplace_merge(deleteIndex_.begin(), added, deleteIndex_.end());
     return true;
 }
 
@@ -553,22 +590,15 @@ std::vector<Suggestion> SymSpellDict::lookup(const std::wstring& input, int maxE
     }
 
     for (const auto& del : inputDeletes) {
-        auto delIt = deletes_.find(del);
-        if (delIt != deletes_.end()) {
-            for (uint32_t candId : delIt->second) {
-                if (seenStamp_[candId] != stamp) {
-                    seenStamp_[candId] = stamp;
-                    const auto& candEntry = wordList_[candId];
-                    const std::wstring& cand = candEntry.first;
-                    if (std::abs(static_cast<int>(cand.size()) - static_cast<int>(input.size())) <= maxEditDistance) {
-                        int dist = damerauLevenshteinBounded(input, cand, maxEditDistance);
-                        if (dist <= maxEditDistance) {
-                            suggestions.push_back({cand, dist, candEntry.second});
-                        }
-                    }
-                }
-            }
-        }
+        forEachDeleteMatch(del, [&](uint32_t candId) {
+            if (seenStamp_[candId] == stamp) return;
+            seenStamp_[candId] = stamp;
+            const auto& candEntry = wordList_[candId];
+            const std::wstring& cand = candEntry.first;
+            if (std::abs(static_cast<int>(cand.size()) - static_cast<int>(input.size())) > maxEditDistance) return;
+            const int dist = damerauLevenshteinBounded(input, cand, maxEditDistance);
+            if (dist <= maxEditDistance) suggestions.push_back({cand, dist, candEntry.second});
+        });
     }
 
     std::stable_sort(suggestions.begin(), suggestions.end(), [](const Suggestion& a, const Suggestion& b) {

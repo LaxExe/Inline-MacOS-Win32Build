@@ -108,6 +108,10 @@ struct E2E : ::testing::Test {
     static HWND box(int i) { return GetDlgItem(target, 100 + i); }
 
     static void focus(int field, bool expectSafe = true) {
+        if (!rt) { // arrive from another box, as a person would, since the test just emptied this one
+            SendMessageW(target, kMsgFocus, static_cast<WPARAM>(field == kMultiline ? kEdit : kMultiline), 0);
+            Sleep(150);
+        }
         for (int i = 0; i < 40; ++i) {
             SendMessageW(target, kMsgFocus, static_cast<WPARAM>(field), 0);
             if (GetForegroundWindow() == target) break;

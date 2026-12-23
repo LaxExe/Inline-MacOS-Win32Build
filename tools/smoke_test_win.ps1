@@ -20,10 +20,18 @@ Write-Host "Inline is running, working set $mb MB"
 
 $env:INLINE_E2E_EXTERNAL = "1"
 Push-Location "$root/$BuildDir"
-& ./tests/e2e_typing.exe 2>&1 | Tee-Object "$logs/typing.log"
-$code = $LASTEXITCODE
+$code = 0
+# Inline stops correcting a word once it has been undone twice, so each group gets a fresh session.
+foreach ($group in "E2E.SoakMatches*", "E2E.*-*SoakMatches*:*SwitchingFields*", "E2E.SwitchingFields*", "RealApps.Edge*", "RealApps.Notepad*") {
+    & ./tests/e2e_typing.exe "--gtest_filter=$group" 2>&1 | Tee-Object -Append "$logs/typing.log"
+    if ($LASTEXITCODE -ne 0) { $code = $LASTEXITCODE }
+    if ($p.HasExited) { throw "Inline crashed during the typing test, code $($p.ExitCode)" }
+    Stop-Process -Id $p.Id -Force
+    $p.WaitForExit()
+    $p = Start-Process $app -ArgumentList "--background" -PassThru
+    Start-Sleep 5
+}
 Pop-Location
-if ($p.HasExited) { throw "Inline crashed during the typing test, code $($p.ExitCode)" }
 # Upgrade in place while the app is running
 Start-Process $setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/LOG=$logs\upgrade.log" -Wait
 Start-Sleep 1
@@ -31,8 +39,11 @@ if (-not $p.HasExited) { throw "Upgrade did not stop the running copy" }
 $p = Start-Process $app -ArgumentList "--background" -PassThru
 Start-Sleep 8
 if ($p.HasExited) { throw "Inline did not start after an upgrade, code $($p.ExitCode)" }
+$mem = [math]::Round((Get-Process -Id $p.Id).PrivateMemorySize64 / 1MB)
+Write-Host "Private memory $mem MB"
 $run = (Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -ErrorAction SilentlyContinue).Inline
 Write-Host "Start with Windows entry: $run"
+if (-not $run) { throw "Start with Windows was not registered" }
 $cpu0 = (Get-Process -Id $p.Id).TotalProcessorTime.TotalMilliseconds
 Start-Sleep 10
 $cpu = ((Get-Process -Id $p.Id).TotalProcessorTime.TotalMilliseconds - $cpu0) / 100

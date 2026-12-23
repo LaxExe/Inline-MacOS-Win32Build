@@ -75,6 +75,10 @@ static bool describeExe(const std::wstring& path, std::wstring displayName, Inst
     const size_t slash = path.find_last_of(L"\\/");
     const std::wstring file = slash == std::wstring::npos ? path : path.substr(slash + 1);
     if (file.size() < 5 || _wcsicmp(file.c_str() + file.size() - 4, L".exe") != 0) return false;
+    // Many shortcuts start a Windows tool with arguments ("Anaconda Prompt" is cmd.exe). Use the tool's own name.
+    wchar_t windows[MAX_PATH] = {};
+    const UINT len = GetWindowsDirectoryW(windows, MAX_PATH);
+    if (len > 0 && _wcsnicmp(path.c_str(), windows, len) == 0) displayName.clear();
     if (displayName.empty()) displayName = fileDescription(path);
     if (displayName.empty()) displayName = file.substr(0, file.size() - 4);
     out.bundleId = lowerAscii(wideToUtf8(file));
