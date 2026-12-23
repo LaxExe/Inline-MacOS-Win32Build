@@ -89,8 +89,8 @@ chmod +x install_mac.sh
 
 ## System Requirements & Permissions
 
-- **Operating System**: macOS 12 Monterey, macOS 13 Ventura, macOS 14 Sonoma, or macOS 15 Sequoia
-- **Architecture**: Apple Silicon (M1/M2/M3/M4) or Intel (x86_64)
+- **Operating System**: macOS 26 or later for the ready-made Mac app; Windows 10 (2004) or later, 64-bit, for Windows
+- **Architecture**: Apple Silicon on Mac; x64 on Windows
 
 ### macOS Privacy Permissions
 
