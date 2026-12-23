@@ -58,6 +58,7 @@ This file serves as the definitive reference for AI assistants working on this c
    git push origin v1.6
    ```
 4. GitHub Actions [`.github/workflows/release.yml`](.github/workflows/release.yml) builds the Mac DMG and the Windows installer from the tag, tests both, and publishes them together with [`RELEASE_NOTES.md`](RELEASE_NOTES.md). Run the workflow by hand first: that is a rehearsal and publishes nothing.
+5. After publishing, update `version` and `sha256` in [`Casks/inline.rb`](Casks/inline.rb) and in the separate `LaxExe/homebrew-tap` repository, and the version on the website (`docs/index.html`, copied to `gh-pages`). None of these update themselves.
 
 ### Local DMG Generation:
 ```bash
