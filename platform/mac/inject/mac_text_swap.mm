@@ -1,5 +1,6 @@
 #include "platform/mac/inject/mac_text_swap.h"
 #import <Cocoa/Cocoa.h>
+#include <algorithm>
 #include <unistd.h>
 #include <vector>
 
@@ -10,6 +11,7 @@ constexpr float kRecoverSeconds = 0.3f;      // once an edit has begun, finding 
 // The app may still be handling the key before this one.
 constexpr CFTimeInterval kLastKeyWait = 0.025;
 constexpr useconds_t kLastKeyPauseUs = 1000;
+constexpr CFTimeInterval kAvoidSlowApp = 3.0; // an app busy enough to keep us waiting gets key events for a while
 
 template <typename T>
 class Held {
@@ -98,11 +100,17 @@ bool MacTextSwap::isStandardTextBox(AXUIElementRef el) {
     return judgedOk_;
 }
 
+void MacTextSwap::avoidForNow(pid_t pid) {
+    slowApp_ = pid;
+    slowUntil_ = CFAbsoluteTimeGetCurrent() + kAvoidSlowApp;
+}
+
 MacTextSwap::Result MacTextSwap::replace(pid_t pid, const InjectionOp& op) {
     if (op.before.empty() || op.count <= 0 || static_cast<size_t>(op.count) > op.before.size() || pid <= 0 || pid == getpid()) {
         return Result::NotPossible;
     }
-    if (pid == slowApp_) return Result::NotPossible;
+    const CFAbsoluteTime started = CFAbsoluteTimeGetCurrent();
+    if (pid == slowApp_ && started < slowUntil_) return Result::NotPossible;
     for (wchar_t c : op.before) if (static_cast<uint32_t>(c) > 0xFFFF) return Result::NotPossible; // positions count UTF-16 units
     @autoreleasepool {
         Held<AXUIElementRef> app(AXUIElementCreateApplication(pid));
@@ -110,7 +118,7 @@ MacTextSwap::Result MacTextSwap::replace(pid_t pid, const InjectionOp& op) {
         AXUIElementSetMessagingTimeout(app.get(), kTimeoutSeconds);
         Held<CFTypeRef> focused;
         const AXError found = AXUIElementCopyAttributeValue(app.get(), kAXFocusedUIElementAttribute, focused.out());
-        slowApp_ = found == kAXErrorCannotComplete ? pid : 0;
+        if (found == kAXErrorCannotComplete) avoidForNow(pid);
         if (found != kAXErrorSuccess || !focused || CFGetTypeID(focused.get()) != AXUIElementGetTypeID()) return Result::NotPossible;
         const auto el = static_cast<AXUIElementRef>(focused.get());
         AXUIElementSetMessagingTimeout(el, kTimeoutSeconds);
@@ -119,16 +127,20 @@ MacTextSwap::Result MacTextSwap::replace(pid_t pid, const InjectionOp& op) {
         // The app must agree about what is in front of the caret, down to the last key typed.
         const auto expected = static_cast<CFIndex>(op.before.size());
         CFRange caret = CFRangeMake(-1, 0);
-        bool agrees = false;
+        bool agrees = false, nearby = false;
         const CFAbsoluteTime giveUp = CFAbsoluteTimeGetCurrent() + kLastKeyWait;
         for (bool first = true; !agrees && (first || CFAbsoluteTimeGetCurrent() < giveUp); first = false) {
             if (!first) usleep(kLastKeyPauseUs);
             if (!caretRange(el, caret)) return Result::NotPossible;
             if (caret.length != 0) return Result::Refused; // an address bar completing what is being typed
-            agrees = caret.location >= expected &&
-                     endsWithExpected(textIn(el, CFRangeMake(caret.location - expected, expected)), op.before);
+            const CFIndex have = std::min(expected, caret.location);
+            const std::wstring found = have > 0 ? textIn(el, CFRangeMake(caret.location - have, have)) : std::wstring();
+            agrees = endsWithExpected(found, op.before);
+            nearby = endsWithExpected(found, op.nearCaret());
         }
-        if (!agrees) return Result::Refused;
+        // The word is there but something before it is not as typed: the app reformats text, or is still catching up.
+        // Key events are right in both cases.
+        if (!agrees) return nearby ? Result::NotPossible : Result::Refused;
 
         const CFRange old = CFRangeMake(caret.location - op.count, op.count);
         NSString* replacement = [[NSString alloc] initWithBytes:op.text.data()
@@ -146,7 +158,7 @@ MacTextSwap::Result MacTextSwap::replace(pid_t pid, const InjectionOp& op) {
         CFRange now = caret;
         Held<AXValueRef> range(AXValueCreate(kAXValueTypeCFRange, &old));
         if (AXUIElementSetAttributeValue(el, kAXSelectedTextRangeAttribute, range.get()) != kAXErrorSuccess) {
-            slowApp_ = pid;
+            avoidForNow(pid);
             // No answer at all: the request is still in the app's queue ahead of anything we could type.
             return !whereNow(now) || same(now, old) ? Result::SelectedForTyping : Result::NotPossible;
         }

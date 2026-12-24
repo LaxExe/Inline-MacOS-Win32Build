@@ -26,7 +26,9 @@ private:
 
     AXUIElementRef judged_ = nullptr; // the last element looked at, and what we found
     bool judgedOk_ = false;
-    pid_t slowApp_ = 0; // took too long to answer; not asked again until another app has been used
+    void avoidForNow(pid_t pid);
+    pid_t slowApp_ = 0;
+    CFAbsoluteTime slowUntil_ = 0;
 };
 
 // The parts that need no other process, tested on their own.

@@ -20,7 +20,9 @@ public:
     Result replace(const std::wstring& before, int count, const std::wstring& text);
 
 private:
-    HWND slow_ = nullptr; // took too long to answer; not asked again
+    void avoidForNow(HWND box) { slow_ = box; slowUntil_ = GetTickCount64() + 3000; }
+    HWND slow_ = nullptr; // took too long to answer
+    ULONGLONG slowUntil_ = 0;
 };
 
 bool isNativeTextBoxClass(const std::wstring& windowClass);

@@ -419,10 +419,12 @@ void TypingEngine::handleCharacter(wchar_t ch) {
 }
 
 std::wstring TypingEngine::tailForEdit(int count) const {
-    // One character more than the edit deletes: it proves the caret is where we think it is.
-    const size_t want = static_cast<size_t>(count) + 1;
-    if (count <= 0 || history_.size() < want - 1) return {};
-    return history_.substr(history_.size() - std::min(want, history_.size()));
+    constexpr size_t kEnoughToBeUnique = 40;
+    const size_t line = history_.find_last_of(L"\r\n");
+    const size_t from = std::max(line == std::wstring::npos ? 0 : line + 1,
+                                 history_.size() - std::min(history_.size(), kEnoughToBeUnique));
+    std::wstring tail = history_.substr(from);
+    return count > 0 && tail.size() >= static_cast<size_t>(count) ? tail : std::wstring();
 }
 
 bool TypingEngine::handleBackspace(bool canSwallow) {

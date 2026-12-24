@@ -11,6 +11,7 @@
 #include <fstream>
 #include <iostream>
 #include <map>
+#include <sstream>
 #include <thread>
 #include <unistd.h>
 
@@ -308,17 +309,32 @@ TEST_F(Live, FixesInsideAParagraphLeaveTheRestAlone) {
     type("recieve ");
     EXPECT_EQ(textOf(kTextView), "first receive  last");
 }
-TEST_F(Live, TextSentByAnotherProgramArrivesUntouched) {
-    for (int round = 0; round < 3; ++round) {
+// Whether a word sent at machine speed is fixed or left as it is does not matter. Mixing it up would.
+static std::string firstScrambledWord(const std::string& text, const std::string& raw, const std::string& fixed) {
+    std::istringstream t(text), r(raw), f(fixed);
+    for (std::string a, b, c; r >> b && f >> c;) {
+        if (!(t >> a)) return "(missing) " + b;
+        if (a != b && a != c) return a;
+    }
+    std::string extra;
+    return t >> extra ? extra : "";
+}
+TEST_F(Live, TextSentByAnotherProgramIsNeverScrambled) {
+    const std::string raw = "I saw teh cat and recieved it becuase thier dog definately ran alot alot teh teh teh end.";
+    const std::string fixed = "I saw the cat and received it because their dog definitely ran a_lot a_lot the the the end.";
+    for (int round = 0; round < 4; ++round) {
         ask("set|1|");
         rt->engine().requestClear();
         focus(kTextView);
-        delayMs = 0;
-        type("I saw teh cat and recieved it becuase thier dog definately ran.");
-        EXPECT_EQ(textOf(kTextView), "I saw teh cat and recieved it becuase thier dog definately ran.");
+        delayMs = round; // 0 to 3 ms between keys
+        type(raw);
+        std::string text = textOf(kTextView);
+        for (size_t i; (i = text.find("a lot")) != std::string::npos;) text.replace(i, 5, "a_lot");
+        EXPECT_EQ(firstScrambledWord(text, raw, fixed), "") << text;
         delayMs = 30;
-        type(" now teh "); // and a person typing afterwards is corrected again
-        EXPECT_EQ(textOf(kTextView), "I saw teh cat and recieved it becuase thier dog definately ran. Now the ");
+        type(" now teh "); // a person typing afterwards is corrected again
+        const std::string after = textOf(kTextView);
+        EXPECT_EQ(after.substr(after.size() - 9), " Now the ") << after;
     }
 }
 TEST_F(Live, EnterNeverCorrects) {

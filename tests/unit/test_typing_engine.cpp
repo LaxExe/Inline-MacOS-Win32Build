@@ -373,7 +373,7 @@ TEST_P(TypingFuzz, NeverDamagesTextItShouldNotTouch) {
     dict.loadBigramDictionary("dictionaries/frequency_bigramdictionary_en_243_342.txt");
     dict.loadDictionary("dictionaries/modern_words_en.txt");
     const AppConfig cfg;
-    uint64_t keys = 0, corrected = 0, undone = 0;
+    uint64_t keys = 0, corrected = 0, undone = 0, checked = 0;
 
     const uint64_t first = 1 + static_cast<uint64_t>(GetParam()) * 75;
     for (uint64_t seed = first; seed < first + 75 && !HasFailure(); ++seed) {
@@ -392,7 +392,9 @@ TEST_P(TypingFuzz, NeverDamagesTextItShouldNotTouch) {
             const size_t opsBefore = h.ops.size();
             const bool undoArmed = h.engine.lastCorrection().canUndo;
             const auto last = h.engine.lastCorrection();
+            const size_t checkedBefore = h.editsWithKnownText;
             h.key(ev);
+            checked += h.editsWithKnownText - checkedBefore;
             ++keys;
             if (h.ops.size() == opsBefore) {
                 const FakeDoc now = h.doc();
@@ -463,6 +465,7 @@ TEST_P(TypingFuzz, NeverDamagesTextItShouldNotTouch) {
         }
     }
     std::cout << "[ fuzz ] keys=" << keys << " corrections=" << corrected << " undos=" << undone << "\n";
+    EXPECT_GT(checked, corrected / 2) << "most edits should say exactly what they replace";
     EXPECT_GT(corrected, 150u);
     EXPECT_GT(undone, 5u);
 }

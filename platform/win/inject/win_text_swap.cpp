@@ -33,19 +33,28 @@ bool selection(HWND box, Selection& s, UINT timeout = kTimeoutMs) {
     return ask(box, EM_GETSEL, reinterpret_cast<WPARAM>(&s.from), reinterpret_cast<LPARAM>(&s.to), nullptr, timeout);
 }
 
-// Up to `want` characters before the caret, never crossing the start of its line.
+// Up to `want` characters before the caret. Long lines wrap into several, which are joined again; a real line break ends
+// the search, so the result can be shorter.
 bool textBefore(HWND box, DWORD caret, size_t want, std::wstring& out) {
-    LRESULT line = 0, start = 0, length = 0;
-    if (!ask(box, EM_LINEFROMCHAR, caret, 0, &line) || !ask(box, EM_LINEINDEX, static_cast<WPARAM>(line), 0, &start) || start < 0 ||
-        !ask(box, EM_LINELENGTH, caret, 0, &length) || length <= 0 || length > kMaxLine) return false;
-    std::vector<wchar_t> buffer(static_cast<size_t>(length) + 2, L'\0');
-    buffer[0] = static_cast<wchar_t>(length + 1); // the message reads its limit from here
-    LRESULT copied = 0;
-    if (!ask(box, EM_GETLINE, static_cast<WPARAM>(line), reinterpret_cast<LPARAM>(buffer.data()), &copied)) return false;
-    const LRESULT column = static_cast<LRESULT>(caret) - start;
-    if (column < static_cast<LRESULT>(want) || column > copied) return false;
-    out.assign(buffer.data() + column - static_cast<LRESULT>(want), want);
-    return true;
+    out.clear();
+    LRESULT line = 0;
+    if (!ask(box, EM_LINEFROMCHAR, caret, 0, &line)) return false;
+    auto end = static_cast<LRESULT>(caret);
+    for (int joined = 0; line >= 0 && joined < 4 && out.size() < want; ++joined, --line) {
+        LRESULT start = 0, length = 0, copied = 0;
+        if (!ask(box, EM_LINEINDEX, static_cast<WPARAM>(line), 0, &start) || start < 0 ||
+            !ask(box, EM_LINELENGTH, static_cast<WPARAM>(start), 0, &length) || length > kMaxLine) return false;
+        if (start + length < end) break; // a line break lies between
+        std::vector<wchar_t> buffer(static_cast<size_t>(length) + 2, L'\0');
+        buffer[0] = static_cast<wchar_t>(length + 1); // the message reads its limit from here
+        if (!ask(box, EM_GETLINE, static_cast<WPARAM>(line), reinterpret_cast<LPARAM>(buffer.data()), &copied)) return false;
+        const LRESULT column = end - start;
+        if (column > copied) return false;
+        out.insert(0, buffer.data(), static_cast<size_t>(column));
+        end = start;
+    }
+    if (out.size() > want) out.erase(0, out.size() - want);
+    return !out.empty();
 }
 
 } // namespace
@@ -60,7 +69,7 @@ WinTextSwap::Result WinTextSwap::replace(const std::wstring& before, int count, 
     if (before.empty() || count <= 0 || static_cast<size_t>(count) > before.size()) return Result::NotPossible;
     GUITHREADINFO gui = {};
     gui.cbSize = sizeof(gui);
-    if (!GetGUIThreadInfo(0, &gui) || !gui.hwndFocus || gui.hwndFocus == slow_) return Result::NotPossible;
+    if (!GetGUIThreadInfo(0, &gui) || !gui.hwndFocus || (gui.hwndFocus == slow_ && GetTickCount64() < slowUntil_)) return Result::NotPossible;
     const HWND box = gui.hwndFocus;
     wchar_t cls[64] = {};
     GetClassNameW(box, cls, 64);
@@ -76,7 +85,7 @@ WinTextSwap::Result WinTextSwap::replace(const std::wstring& before, int count, 
     for (bool first = true; !agrees && (first || nowUs() < giveUp); first = false) {
         if (!first) Sleep(0); // Sleep(1) can take 15 ms
         if (!selection(box, s)) {
-            slow_ = box;
+            avoidForNow(box);
             return Result::NotPossible;
         }
         if (s.from != s.to) return Result::Refused;
@@ -89,11 +98,11 @@ WinTextSwap::Result WinTextSwap::replace(const std::wstring& before, int count, 
     const DWORD from = s.to - static_cast<DWORD>(count);
     Selection now;
     if (!ask(box, EM_SETSEL, from, static_cast<LPARAM>(s.to))) {
-        slow_ = box;
+        avoidForNow(box);
         return !selection(box, now, kRecoverMs) || (now.from == from && now.to == s.to) ? Result::SelectedForTyping : Result::NotPossible;
     }
     (void)ask(box, EM_REPLACESEL, TRUE, reinterpret_cast<LPARAM>(text.c_str()));
     if (!selection(box, now, kRecoverMs) || now.from != from || now.to != s.to) return Result::Done;
-    slow_ = box; // it selects but does not replace: use keys in this box from now on
+    avoidForNow(box); // it selects but does not replace: use keys in this box from now on
     return Result::SelectedForTyping;
 }
