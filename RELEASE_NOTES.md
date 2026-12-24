@@ -1,7 +1,7 @@
 Corrections now happen in one step instead of looking like someone pressing Backspace, and the Mac app runs on far more Macs.
 
 ### Better
-- **No more visible backspacing in ordinary apps.** In standard text boxes, such as TextEdit, Notes-style editors and Notepad, Inline swaps the whole word at once. In our tests on both systems a half-fixed word was never shown, where 1.14 showed one in about every second fix on the Mac. Browsers and apps like Slack still need key presses; there it is quicker on the Mac and unchanged on Windows.
+- **No more visible backspacing in ordinary apps.** In standard text boxes, such as TextEdit and Notepad, Inline swaps the whole word at once. In our tests on both systems a half-fixed word was never shown, where 1.14 showed one in about every second fix on the Mac. Browsers and apps like Slack still need key presses; there it is a little quicker on the Mac and unchanged on Windows.
 - **The Mac app runs on Intel and Apple Silicon, from macOS 12.** Earlier versions only opened on macOS 26 with Apple Silicon. Tested on macOS 15 and 26, and on an Intel Mac.
 - **Smarter spelling.** It understands how people really misspell words: `artical`, `leasure`, `comand`, `belive`. On a list of common mistakes kept aside for testing, wrong guesses fell by half.
 - **Check for Updates** in the menu opens the download page. Inline itself still never goes online.
