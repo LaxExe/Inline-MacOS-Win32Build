@@ -1,5 +1,6 @@
 build/
 build_release/
+build_x86_64/
 build_win/
 build*/
 .DS_Store

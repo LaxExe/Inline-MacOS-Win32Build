@@ -22,8 +22,24 @@ echo -e "${BOLD}${BLUE}=== Building and Packaging Inline v${VERSION} for macOS =
 
 # 1. Build Release
 echo -e "${BOLD}Building Inline (Release)...${NC}"
-cmake -B build_release -DCMAKE_BUILD_TYPE=Release -G Ninja
-cmake --build build_release --target Inline InlinePredictor
+if [ -n "${INLINE_UNIVERSAL:-}" ]; then
+    # What gets published: runs on Apple Silicon and Intel, from the oldest system in Info.plist. Needs Qt's own
+    # universal build; Homebrew's Qt only runs on the macOS and chip it was installed on.
+    MIN_MACOS=$(/usr/libexec/PlistBuddy -c "Print :LSMinimumSystemVersion" "$ROOT_DIR/Info.plist")
+    for ARCH in arm64 x86_64; do
+        DIR=build_release; [ "$ARCH" = x86_64 ] && DIR=build_x86_64
+        cmake -B "$DIR" -DCMAKE_BUILD_TYPE=Release -G Ninja -DCMAKE_OSX_ARCHITECTURES=$ARCH -DCMAKE_OSX_DEPLOYMENT_TARGET="$MIN_MACOS"
+        cmake --build "$DIR"
+    done
+    for BIN in MacOS/Inline MacOS/InlinePredictor XPCServices/InlinePredictor.xpc/Contents/MacOS/InlinePredictor; do
+        BIN="gui/Inline.app/Contents/$BIN"
+        lipo -create "build_release/$BIN" "build_x86_64/$BIN" -output build_release/universal.tmp
+        mv build_release/universal.tmp "build_release/$BIN"
+    done
+else
+    cmake -B build_release -DCMAKE_BUILD_TYPE=Release -G Ninja
+    cmake --build build_release --target Inline InlinePredictor
+fi
 
 APP_SRC="build_release/gui/Inline.app"
 if [ ! -d "$APP_SRC" ]; then
@@ -46,6 +62,8 @@ if [ -f "$APP_SRC/Contents/MacOS/InlinePredictor" ]; then
     codesign --force --sign - "$APP_SRC/Contents/MacOS/InlinePredictor"
 fi
 codesign --force --deep --sign - -i com.inline.mac "$APP_SRC"
+
+if [ -n "${INLINE_UNIVERSAL:-}" ]; then ./tools/check_mac_compat.sh "$APP_SRC"; fi
 
 # 4. Prepare DMG Staging
 DIST_DIR="$ROOT_DIR/dist"

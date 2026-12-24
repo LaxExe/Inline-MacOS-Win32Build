@@ -80,3 +80,68 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: mac-shots, path: build/shots }
+
+  disk-image:
+    name: Universal disk image
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: recursive }
+      - run: which ninja || brew install ninja
+      - uses: jurplel/install-qt-action@v4
+        with: { version: '6.8.3', cache: true }
+      - uses: actions/cache@v4
+        with:
+          path: |
+            third_party/llama.cpp
+            third_party/models
+          key: model-mac-${{ hashFiles('tools/fetch_model.sh') }}
+      - name: Build it the way it is published
+        run: INLINE_UNIVERSAL=1 ./tools/create_dmg.sh
+      - name: Tests on both chips
+        run: |
+          softwareupdate --install-rosetta --agree-to-license || true
+          for DIR in build_release build_x86_64; do
+            QT_QPA_PLATFORM=offscreen ctest --test-dir $DIR --output-on-failure -j 4 --timeout 240
+          done
+          mkdir -p kit && cp -R dictionaries kit/ && cp dist/Inline-*.dmg kit/
+          lipo -create build_release/tests/live_typing build_x86_64/tests/live_typing -output kit/live_typing
+      - uses: actions/upload-artifact@v4
+        with: { name: mac-kit, path: kit, if-no-files-found: error }
+
+  other-macs:
+    name: Install and type on ${{ matrix.os }}
+    needs: disk-image
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-14, macos-15-intel, macos-latest]
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: mac-kit }
+      - name: Install from the disk image
+        run: |
+          sw_vers; uname -m
+          MOUNT=$(hdiutil attach Inline-*.dmg -nobrowse -readonly | tail -1 | cut -f3-)
+          mkdir apps && cp -R "$MOUNT/Inline.app" apps/ && hdiutil detach "$MOUNT"
+          codesign --verify --deep --strict apps/Inline.app
+      - name: The prediction helper starts
+        run: |
+          apps/Inline.app/Contents/MacOS/InlinePredictor < /dev/null & HELPER=$!
+          sleep 3
+          if kill -0 $HELPER 2>/dev/null; then echo "running"; kill $HELPER; else
+            wait $HELPER && CODE=0 || CODE=$?; echo "exit $CODE"; [ $CODE -lt 128 ]; fi
+      - name: Type into the installed app
+        run: |
+          chmod +x live_typing
+          export INLINE_DATA_DIR=$RUNNER_TEMP/inline-data; mkdir -p "$INLINE_DATA_DIR"
+          echo '{"masterEnabled": true, "launchAtLogin": false, "onboardingVersion": 3, "learnFromUndo": false, "replacements": ["omw", "on my way"]}' > "$INLINE_DATA_DIR/config.json"
+          apps/Inline.app/Contents/MacOS/Inline --background > app.log 2>&1 & APP=$!
+          sleep 8; kill -0 $APP || { cat app.log; exit 1; }
+          INLINE_E2E_EXTERNAL=1 ./live_typing --gtest_filter='PackagedApp.*'
+          kill $APP
+      - name: Every live typing test
+        run: ./live_typing --gtest_filter='Live.*'

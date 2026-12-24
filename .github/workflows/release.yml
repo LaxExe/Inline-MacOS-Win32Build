@@ -20,17 +20,19 @@ jobs:
         with: { submodules: recursive }
       - name: Install build dependencies
         run: |
-          brew install qt ninja
-          echo "CMAKE_PREFIX_PATH=$(brew --prefix qt)" >> $GITHUB_ENV
-          echo "$(brew --prefix qt)/bin" >> $GITHUB_PATH
+          which ninja || brew install ninja
+      - uses: jurplel/install-qt-action@v4 # Qt's own build: universal, and runs on older macOS than the one here
+        with: { version: '6.8.3', cache: true }
       - name: Build disk image
         run: |
           chmod +x tools/fetch_model.sh tools/create_dmg.sh
-          ./tools/create_dmg.sh
+          INLINE_UNIVERSAL=1 ./tools/create_dmg.sh
       - name: Test this build
         run: |
-          cmake --build build_release
-          QT_QPA_PLATFORM=offscreen ctest --test-dir build_release --output-on-failure -j 4 --timeout 180
+          softwareupdate --install-rosetta --agree-to-license || true
+          for DIR in build_release build_x86_64; do
+            QT_QPA_PLATFORM=offscreen ctest --test-dir $DIR --output-on-failure -j 4 --timeout 240
+          done
       - uses: actions/upload-artifact@v4
         with: { name: mac, path: dist/Inline-*.dmg, if-no-files-found: error }
 

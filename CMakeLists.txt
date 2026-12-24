@@ -38,6 +38,16 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/llama.cpp/CMakeLists.txt")
     set(GGML_METAL OFF CACHE BOOL "" FORCE)
     if(APPLE)
         set(GGML_ACCELERATE ON CACHE BOOL "" FORCE)
+        set(GGML_BLAS OFF CACHE BOOL "" FORCE) # calls a routine that only exists from macOS 13.3
+        # A fixed CPU baseline, never whatever machine happens to run the build. Every Apple Silicon Mac has these.
+        set(GGML_NATIVE OFF CACHE BOOL "" FORCE)
+        if(CMAKE_OSX_ARCHITECTURES STREQUAL "x86_64")
+            foreach(feature AVX AVX2 FMA F16C BMI2)
+                set(GGML_${feature} ON CACHE BOOL "" FORCE)
+            endforeach()
+        else()
+            set(GGML_CPU_ARM_ARCH "armv8.2-a+dotprod+fp16" CACHE STRING "" FORCE)
+        endif()
     elseif(WIN32)
         # Build for a fixed CPU baseline, never for whatever machine happens to run the build. The model lives in
         # its own process, so on an older CPU only that helper stops and ghost text falls back to n-grams.
