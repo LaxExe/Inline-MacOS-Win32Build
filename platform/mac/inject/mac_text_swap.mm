@@ -127,7 +127,8 @@ MacTextSwap::Result MacTextSwap::replace(pid_t pid, const InjectionOp& op) {
         // The app must agree about what is in front of the caret, down to the last key typed.
         const auto expected = static_cast<CFIndex>(op.before.size());
         CFRange caret = CFRangeMake(-1, 0);
-        bool agrees = false, nearby = false;
+        bool agrees = false, nearby = false, catchingUp = false;
+        CFIndex firstSeen = -1;
         const CFAbsoluteTime giveUp = CFAbsoluteTimeGetCurrent() + kLastKeyWait;
         for (bool first = true; !agrees && (first || CFAbsoluteTimeGetCurrent() < giveUp); first = false) {
             if (!first) usleep(kLastKeyPauseUs);
@@ -137,10 +138,12 @@ MacTextSwap::Result MacTextSwap::replace(pid_t pid, const InjectionOp& op) {
             const std::wstring found = have > 0 ? textIn(el, CFRangeMake(caret.location - have, have)) : std::wstring();
             agrees = endsWithExpected(found, op.before);
             nearby = endsWithExpected(found, op.nearCaret());
+            if (firstSeen < 0) firstSeen = caret.location;
+            catchingUp = caret.location != firstSeen;
         }
-        // The word is there but something before it is not as typed: the app reformats text, or is still catching up.
-        // Key events are right in both cases.
-        if (!agrees) return nearby ? Result::NotPossible : Result::Refused;
+        // The word is there and nothing is moving, but something before it is not as typed: the app reformats text, and
+        // key events will do. If the caret is still moving, keys are still arriving and ours could overtake them.
+        if (!agrees) return nearby && !catchingUp ? Result::NotPossible : Result::Refused;
 
         const CFRange old = CFRangeMake(caret.location - op.count, op.count);
         NSString* replacement = [[NSString alloc] initWithBytes:op.text.data()

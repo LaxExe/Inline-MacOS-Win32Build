@@ -169,7 +169,9 @@ int MacInjector::getValidToken(InjectionOp::Source source) const {
 
 // Nobody presses two keys this close together. Dictation, text expanders and password managers do.
 static constexpr uint64_t kFastestTypingNs = 2'000'000;
-static constexpr uint64_t kSettleNs = 250'000'000;
+// Our key events reach the app by a shorter route than the user's, and on a busy Mac can overtake keys pressed a moment
+// earlier. A direct replacement checks what has arrived; key events cannot, so they need a little more room.
+static constexpr uint64_t kRoomForKeyEventsNs = 10'000'000;
 
 void MacInjector::noteKey(uint64_t eventTimestamp) {
     // Event times are documented as nanoseconds, but on Apple Silicon they count in ticks of the system timer.
@@ -178,19 +180,17 @@ void MacInjector::noteKey(uint64_t eventTimestamp) {
     const uint64_t asTicks = eventTimestamp * base.numer / base.denom;
     const auto away = [&](uint64_t t) { return t > nowNs ? t - nowNs : nowNs - t; };
     const uint64_t t = away(asTicks) < away(eventTimestamp) ? asTicks : eventTimestamp;
-    machineSpeed_ = lastKeyNs_ != 0 && t >= lastKeyNs_ && t - lastKeyNs_ < kFastestTypingNs;
+    sinceLastKeyNs_ = lastKeyNs_ != 0 && t >= lastKeyNs_ ? t - lastKeyNs_ : UINT64_MAX;
     lastKeyNs_ = t;
 }
 
 bool MacInjector::executeImmediate(const InjectionOp& op) {
     // Text arriving all at once: keys already on their way to the app would mix with ours. Leave it exactly as sent.
-    if (machineSpeed_ && op.count > 0) return false;
+    if (sinceLastKeyNs_ < kFastestTypingNs && op.count > 0) return false;
     if (op.type == InjectionOp::MOVE_CARET) return true;
     const int backspaces = op.type == InjectionOp::TYPE_TEXT ? 0 : op.count;
     const std::wstring text = op.type == InjectionOp::BACKSPACE_N ? std::wstring() : op.text;
-    const uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
-    // Keys we pressed ourselves may still be on their way, and the text before the caret would be out of date.
-    if (!sink_ && !op.before.empty() && now - lastKeyEditNs_ > kSettleNs) {
+    if (!sink_ && !op.before.empty()) {
         switch (swap_.replace(gFrontmostPid.load(), op)) {
             case MacTextSwap::Result::Done: return true;
             case MacTextSwap::Result::SelectedForTyping: return postEdit(text.empty() ? 1 : 0, text, false);
@@ -198,7 +198,7 @@ bool MacInjector::executeImmediate(const InjectionOp& op) {
             case MacTextSwap::Result::NotPossible: break;
         }
     }
-    lastKeyEditNs_ = now;
+    if (sinceLastKeyNs_ < kRoomForKeyEventsNs && op.count > 0) return false;
     return postEdit(backspaces, text, sink_ ? releaseLastForTest_ : gFrontIsBrowser.load());
 }
 

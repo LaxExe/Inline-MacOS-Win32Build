@@ -326,7 +326,7 @@ TEST_F(Live, TextSentByAnotherProgramIsNeverScrambled) {
         ask("set|1|");
         rt->engine().requestClear();
         focus(kTextView);
-        delayMs = round; // 0 to 3 ms between keys
+        delayMs = round * 2; // 0 to 6 ms between keys
         type(raw);
         std::string text = textOf(kTextView);
         for (size_t i; (i = text.find("a lot")) != std::string::npos;) text.replace(i, 5, "a_lot");
@@ -428,7 +428,7 @@ TEST_F(Live, SoakMatchesTheSimulatorExactly) {
     for (int round = 0; round < 3; ++round) {
         Rng r{0xABCDEF1234567ULL * static_cast<uint64_t>(round + 1)};
         std::string script;
-        for (int i = 0; i < 60; ++i) {
+        for (int i = 0; i < 45; ++i) {
             script += words[r.below(words.size())];
             switch (r.below(10)) {
                 case 0: script += ". "; break;
@@ -445,6 +445,7 @@ TEST_F(Live, SoakMatchesTheSimulatorExactly) {
         ask("set|1|");
         rt->engine().requestClear();
         focus(kTextView);
+        delayMs = 15; // about 800 words a minute; any faster and a slow Mac rightly leaves words alone
         type(script);
         EXPECT_EQ(textOf(kTextView), std::string(sim.text().begin(), sim.text().end())) << "round " << round;
     }

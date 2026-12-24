@@ -43,8 +43,7 @@ private:
     bool releaseLastForTest_ = false;
     MacTextSwap swap_;
     uint64_t lastKeyNs_ = 0;
-    uint64_t lastKeyEditNs_ = 0;
-    bool machineSpeed_ = false;
+    uint64_t sinceLastKeyNs_ = UINT64_MAX;
 
     std::atomic<bool> running_{false};
     std::thread injectorThread_;
