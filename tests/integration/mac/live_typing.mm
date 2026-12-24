@@ -515,6 +515,60 @@ struct Browser : Live {
 TEST_F(Browser, FlickerInALightPage) { measure(0); }
 TEST_F(Browser, FlickerInAHeavyPage) { measure(5); }
 
+// ----- real applications ------------------------------------------------------------------------------------------
+
+struct RealApps : Live {
+    static std::string focusedText(pid_t pid) {
+        std::string out = "<nothing focused>";
+        AXUIElementRef app = AXUIElementCreateApplication(pid);
+        AXUIElementSetMessagingTimeout(app, 1.0f);
+        CFTypeRef el = nullptr, value = nullptr;
+        if (AXUIElementCopyAttributeValue(app, kAXFocusedUIElementAttribute, &el) == kAXErrorSuccess && el) {
+            if (AXUIElementCopyAttributeValue(static_cast<AXUIElementRef>(el), kAXValueAttribute, &value) == kAXErrorSuccess && value) {
+                id v = CFBridgingRelease(value);
+                if ([v isKindOfClass:NSString.class]) out = [v UTF8String];
+            }
+            CFRelease(el);
+        }
+        CFRelease(app);
+        return out;
+    }
+    static void exercise(NSString* bundleId, const std::string& file) {
+        NSURL* app = [NSWorkspace.sharedWorkspace URLForApplicationWithBundleIdentifier:bundleId];
+        if (!app) GTEST_SKIP() << "not installed";
+        NSString* path = [NSFileManager.defaultManager.currentDirectoryPath stringByAppendingPathComponent:@(file.c_str())];
+        NSTask* open = [NSTask launchedTaskWithExecutableURL:[NSURL fileURLWithPath:@"/usr/bin/open"]
+                                                   arguments:@[@"-b", bundleId, path] error:nil terminationHandler:nil];
+        [open waitUntilExit];
+        NSRunningApplication* running = nil;
+        for (int i = 0; i < 100; ++i) {
+            running = [NSRunningApplication runningApplicationsWithBundleIdentifier:bundleId].firstObject;
+            if (running.active && focusedText(running.processIdentifier) != "<nothing focused>") break;
+            usleep(200000);
+        }
+        if (!running.active) GTEST_SKIP() << "never came to the front";
+        usleep(1500000);
+        rt->engine().requestClear();
+        rt->engine().notifyCaretJump(CaretJump::Focus);
+        usleep(400000);
+        delayMs = 40;
+        type("I saw teh cat and recieved it. ok teh ");
+        type("\b");
+        usleep(500000);
+        EXPECT_EQ(focusedText(running.processIdentifier), "I saw the cat and received it. Ok teh");
+        [running forceTerminate];
+        usleep(500000);
+    }
+};
+TEST_F(RealApps, TextEdit) {
+    std::ofstream("textedit.txt") << "";
+    exercise(@"com.apple.TextEdit", "textedit.txt");
+}
+TEST_F(RealApps, Safari) {
+    std::ofstream("safari.html") << "<!doctype html><title>t</title><textarea autofocus autocorrect=off spellcheck=false rows=8 cols=60></textarea>";
+    exercise(@"com.apple.Safari", "safari.html");
+}
+
 int main(int argc, char** argv) {
     if (argc > 1 && std::string(argv[1]) == "--target") return runTarget();
     if (!std::getenv("CI")) {

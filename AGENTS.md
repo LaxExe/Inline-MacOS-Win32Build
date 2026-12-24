@@ -114,6 +114,13 @@ Outputs compressed `dist/Inline-vX.X-macOS.dmg` with `/Applications` drag-and-dr
 - Active memory footprint must remain **$< 120\,\text{MB}$ RSS** and **$\sim 0.0\%$ idle CPU**.
 - Never perform disk I/O, regex, or large allocations inside `onRawKeyEvent`.
 
+### Applying a Fix
+- Native text boxes get one direct replacement ([`mac_text_swap.mm`](platform/mac/inject/mac_text_swap.mm), [`win_text_swap.cpp`](platform/win/inject/win_text_swap.cpp)), and only when the app agrees with `InjectionOp::before`, the last 40 characters. Everything else gets key events. When in doubt, leave the word alone.
+- Release every key before pressing it again. Both systems merge repeated presses, and too little is deleted. Only browsers on the Mac get the releases last, which is measured to flicker less.
+- These waits run on the keyboard thread, and only when a word is being fixed. Keep them within about 25 ms.
+- Published Mac builds use `INLINE_UNIVERSAL=1 ./tools/create_dmg.sh` with Qt's official libraries. `tools/check_mac_compat.sh` fails the build if anything inside needs a newer macOS than `Info.plist` promises.
+- Accuracy lists are in [`tests/data`](tests/data). Tighten the limits in `test_tier1.cpp` when corrections improve; never loosen them.
+
 ### 8. Add to Known Words Shortcut & Typing Engine Settings
 - **Shortcut (`Cmd+Option+Shift+D` / `Cmd+Option+Shift+I` by default)**:
   - Highlight any word in any app (e.g. `IBM`) and press the shortcut to immediately add it to `ignoreWords` and stop autocorrecting.

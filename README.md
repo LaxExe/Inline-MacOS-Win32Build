@@ -89,8 +89,8 @@ chmod +x install_mac.sh
 
 ## System Requirements & Permissions
 
-- **Operating System**: macOS 26 or later for the ready-made Mac app; Windows 10 (2004) or later, 64-bit, for Windows
-- **Architecture**: Apple Silicon on Mac; x64 on Windows
+- **Operating System**: macOS 12 or later (tested on 15 and 26); Windows 10 (2004) or later, 64-bit, for Windows
+- **Architecture**: Apple Silicon or Intel on Mac; x64 on Windows
 
 ### macOS Privacy Permissions
 

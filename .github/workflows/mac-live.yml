@@ -23,6 +23,8 @@ jobs:
         run: cmake --build build
       - name: Unit, fuzz, parity and UI tests
         run: QT_QPA_PLATFORM=offscreen ctest --test-dir build --output-on-failure -j 4 --timeout 180
+      - name: Turn off the system's own typing helpers
+        run: for K in NSAutomaticSpellingCorrectionEnabled NSAutomaticCapitalizationEnabled NSAutomaticPeriodSubstitutionEnabled NSAutomaticInlinePredictionEnabled; do defaults write -g $K -bool false; done
       - name: Real event tap against real windows
         if: success() || failure()
         run: cd build && ./tests/live_typing
