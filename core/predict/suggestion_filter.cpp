@@ -1,15 +1,11 @@
 #include "core/predict/suggestion_filter.h"
 #include "core/text/chars.h"
+#include "core/text/crude_words.h"
 #include <unordered_set>
 #include <algorithm>
 
 static const std::unordered_set<std::wstring>& blockedTerms() {
-    static const std::unordered_set<std::wstring> kBlocked = {
-        L"fuck", L"fucking", L"fucked", L"fucker", L"shit", L"shitty",
-        L"bitch", L"bastard", L"asshole", L"dick", L"pussy", L"cunt",
-        L"slut", L"whore", L"retard", L"retarded", L"nigger", L"nigga",
-        L"faggot", L"fag", L"kike", L"spic", L"chink", L"kill", L"suicide"
-    };
+    static const std::unordered_set<std::wstring> kBlocked = {L"kill", L"suicide"}; // fine once the user brings them up
     return kBlocked;
 }
 
@@ -61,7 +57,7 @@ bool isSuggestionSafe(const std::wstring& suggestion, const std::wstring& recent
     const auto& blocked = blockedTerms();
 
     for (const auto& tok : sugTokens) {
-        if (blocked.count(tok) && !ctxSet.count(tok)) {
+        if ((blocked.count(tok) || isCrudeWord(tok)) && !ctxSet.count(tok)) {
             return false;
         }
     }

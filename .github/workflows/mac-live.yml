@@ -26,6 +26,11 @@ jobs:
       - name: Real event tap against real windows
         if: success() || failure()
         run: cd build && ./tests/live_typing
+      - name: EXPERIMENT posting through the session
+        if: success() || failure()
+        run: |
+          cd build
+          INLINE_POST_SESSION=1 ./tests/live_typing --gtest_filter='-PackagedApp.*:Live.Finishing*' 2>&1 | grep -E 'flicker \]|FAILED|Which is|PASSED' ; true
       - name: Packaged app, its menu and its windows
         if: success() || failure()
         run: |

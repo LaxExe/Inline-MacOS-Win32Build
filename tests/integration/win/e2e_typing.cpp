@@ -375,7 +375,19 @@ TEST_F(E2E, AnAppsOwnUndoStillWorksAfterAFix) {
         EXPECT_EQ(std::wstring(L"I saw the I saw teh ").find(undone.substr(0, 5)), 0u) << wideToUtf8(undone);
     }
 }
+TEST_F(E2E, NeverEditsAroundTextTheBoxFilledInItself) {
+    if (!rt) GTEST_SKIP();
+    for (int field : {kEdit, kRich}) {
+        focus(field);
+        type(L"so teh");
+        SendMessageW(box(field), EM_REPLACESEL, TRUE, reinterpret_cast<LPARAM>(L"ory")); // autocomplete: "so teh[ory]"
+        SendMessageW(box(field), EM_SETSEL, 6, 9);
+        type(L" ");
+        EXPECT_EQ(textOf(field), L"So teh ") << "field " << field;
+    }
+}
 TEST_F(E2E, FixesInsideAParagraphLeaveTheRestAlone) {
+    if (!rt) GTEST_SKIP(); // the text is planted without the installed app being able to notice
     for (int field : {kEdit, kRich, kMultiline}) {
         focus(field);
         SendMessageW(box(field), WM_SETTEXT, 0, reinterpret_cast<LPARAM>(L"first  last"));

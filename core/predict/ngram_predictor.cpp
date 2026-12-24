@@ -1,3 +1,4 @@
+#include "core/text/crude_words.h"
 #include "core/predict/ngram_predictor.h"
 #include "core/text/chars.h"
 #include "core/predict/suggestion_filter.h"
@@ -292,7 +293,14 @@ static std::wstring buildNextWordChain(
     return chained;
 }
 
-PredictionResult NgramPredictor::predict(
+PredictionResult NgramPredictor::predict(const std::vector<std::wstring>& contextWords, const std::wstring& partialWord,
+                                         AppConfig::PredictionLength lengthMode, bool isSentenceStart, bool afterAcceptChain) const {
+    PredictionResult r = predictUnfiltered(contextWords, partialWord, lengthMode, isSentenceStart, afterAcceptChain);
+    // Judged together with the letters already typed: "se" + "x ..." only shows itself that way.
+    return containsCrudeWord(partialWord + r.text) ? PredictionResult{} : r;
+}
+
+PredictionResult NgramPredictor::predictUnfiltered(
     const std::vector<std::wstring>& contextWords,
     const std::wstring& partialWord,
     AppConfig::PredictionLength lengthMode,

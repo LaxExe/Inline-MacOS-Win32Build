@@ -61,6 +61,8 @@ static void ensureFrontAppWatcher() {
 }
 
 static void postEvent(CGEventRef e) {
+    static const bool session = getenv("INLINE_POST_SESSION") != nullptr; // EXPERIMENT
+    if (session) return CGEventPost(kCGSessionEventTap, e);
     pid_t targetPid = gFrontmostPid.load();
     if (targetPid <= 0) {
         NSRunningApplication* front = [[NSWorkspace sharedWorkspace] frontmostApplication];
@@ -173,6 +175,7 @@ bool MacInjector::executeImmediate(const InjectionOp& op) {
         switch (swap_.replace(gFrontmostPid.load(), op)) {
             case MacTextSwap::Result::Done: return true;
             case MacTextSwap::Result::SelectedForTyping: return postEdit(text.empty() ? 1 : 0, text, false);
+            case MacTextSwap::Result::Refused: return false;
             case MacTextSwap::Result::NotPossible: break;
         }
     }

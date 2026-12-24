@@ -28,5 +28,7 @@ public:
     ) const;
 
 private:
+    PredictionResult predictUnfiltered(const std::vector<std::wstring>& contextWords, const std::wstring& partialWord,
+                                       AppConfig::PredictionLength lengthMode, bool isSentenceStart, bool afterAcceptChain) const;
     const SymSpellDict& dict_;
 };

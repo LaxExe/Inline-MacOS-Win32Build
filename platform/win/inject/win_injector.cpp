@@ -66,6 +66,7 @@ bool WinInjector::executeImmediate(const InjectionOp& op) {
         if (replay) text.pop_back(); // the real key follows on its own
         swapped = swap_.replace(op.before, op.count, text);
     }
+    if (swapped == WinTextSwap::Result::Refused) return false;
     if (swapped == WinTextSwap::Result::Done) {
         if (replay) batch.push_back(keyInput(trigger_.vk, trigger_.scan, trigger_.extended ? KEYEVENTF_EXTENDEDKEY : 0));
     } else {

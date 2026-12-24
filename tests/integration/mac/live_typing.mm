@@ -98,6 +98,11 @@ enum Field { kTextField = 0, kTextView = 1, kSecretBox = 2 };
         reply = [reply stringByReplacingOccurrencesOfString:@"\n" withString:@"\\n"];
     } else if ([parts[0] isEqualToString:@"heard"]) { // what the app was last told its text is
         reply = self.heard ?: @"";
+    } else if ([parts[0] isEqualToString:@"complete"]) {
+        NSText* editor = (NSText*)box;
+        const NSUInteger at = editor.selectedRange.location;
+        [editor replaceCharactersInRange:NSMakeRange(at, 0) withString:arg];
+        editor.selectedRange = NSMakeRange(at, arg.length);
     } else if ([parts[0] isEqualToString:@"undo"]) {
         [((NSTextView*)box).undoManager undo];
         reply = ((NSTextView*)box).string;
@@ -286,6 +291,14 @@ TEST_F(Live, TheAppIsToldAboutAFixAndCanUndoIt) {
     EXPECT_EQ(ask("heard|1"), "I saw the ") << "a form would submit the misspelt text";
     EXPECT_NE(ask("undo|1"), "I saw the ");
 }
+TEST_F(Live, NeverEditsAroundTextTheAppFilledInItself) {
+    focus(kTextView);
+    type("so teh");
+    textOf(kTextView);
+    ask("complete|1|ory"); // autocomplete: "so teh[ory]"
+    type(" ");
+    EXPECT_EQ(textOf(kTextView), "So teh ");
+}
 TEST_F(Live, FixesInsideAParagraphLeaveTheRestAlone) {
     ask("set|1|first  last");
     focus(kTextView);
@@ -471,6 +484,21 @@ struct Browser : Live {
         EXPECT_NE(report.find("fix:"), std::string::npos);
         EXPECT_EQ(report.find("fix:0 "), std::string::npos) << "nothing was corrected";
         EXPECT_NE(report.find("text:right"), std::string::npos) << report;
+        for (int burst = 0; burst < 3 && busyMs == 0; ++burst) { // dictation and text expanders send everything at once
+            ask("focus|1"); // forget the page, then come back to it
+            [[NSRunningApplication runningApplicationWithProcessIdentifier:pid] activateWithOptions:NSApplicationActivateAllWindows];
+            usleep(700000);
+            key(kVK_ANSI_A, kCGEventFlagMaskCommand);
+            key(kVK_Delete);
+            usleep(300000);
+            rt->engine().requestClear();
+            rt->engine().notifyCaretJump(CaretJump::Focus);
+            usleep(300000);
+            delayMs = 0;
+            type(kFlickerTyped);
+            usleep(1500000);
+            std::cout << "[ flicker ] Chrome, burst   " << frontTitle(pid) << "\n";
+        }
         [browser terminate];
         [browser waitUntilExit];
         usleep(500000);

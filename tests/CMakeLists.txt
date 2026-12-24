@@ -9,6 +9,7 @@ endfunction()
 # --- Shared engine: identical on every platform ---
 inline_test(Smoke.HarnessRuns  test_smoke              SOURCES unit/test_smoke.cpp)
 inline_test(Tier1Test          test_tier1              SOURCES unit/test_tier1.cpp              LIBS core_lib)
+target_compile_definitions(test_tier1 PRIVATE INLINE_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/data")
 inline_test(BufferGate         test_buffer_suppression SOURCES unit/test_buffer_suppression.cpp LIBS core_lib)
 inline_test(WordBoundary       test_word_boundary      SOURCES unit/test_word_boundary.cpp      LIBS core_lib)
 inline_test(SentenceTracker    test_sentence_tracker   SOURCES unit/test_sentence_tracker.cpp   LIBS core_lib)

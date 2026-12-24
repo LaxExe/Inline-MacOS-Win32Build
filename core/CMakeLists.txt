@@ -2,6 +2,7 @@
 
 add_library(core_lib STATIC
     text/utf.cpp
+    text/crude_words.cpp
     platform/app_paths.cpp
     platform/user_data.cpp
     buffers/buffer_gate.cpp

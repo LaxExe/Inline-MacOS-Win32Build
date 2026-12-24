@@ -7,7 +7,9 @@ namespace {
 
 constexpr float kTimeoutSeconds = 0.03f;     // a healthy app answers in well under a millisecond
 constexpr float kRecoverSeconds = 0.3f;      // once an edit has begun, finding out how it ended is worth a wait
-constexpr int kLastKeyRetries = 8;           // the app may still be handling the key before this one
+// The app may still be handling the keys before this one. At typing speed it never is, but dictation and text expanders
+// send whole sentences at once.
+constexpr int kLastKeyRetries = 80;
 constexpr useconds_t kLastKeyPauseUs = 1000;
 
 template <typename T>
@@ -121,11 +123,12 @@ MacTextSwap::Result MacTextSwap::replace(pid_t pid, const InjectionOp& op) {
         bool agrees = false;
         for (int i = 0; i < kLastKeyRetries && !agrees; ++i) {
             if (i > 0) usleep(kLastKeyPauseUs);
-            if (!caretRange(el, caret) || caret.length != 0) return Result::NotPossible;
+            if (!caretRange(el, caret)) return Result::NotPossible;
+            if (caret.length != 0) continue; // an address bar completing what is being typed
             agrees = caret.location >= expected &&
                      endsWithExpected(textIn(el, CFRangeMake(caret.location - expected, expected)), op.before);
         }
-        if (!agrees) return Result::NotPossible;
+        if (!agrees) return Result::Refused;
 
         const CFRange old = CFRangeMake(caret.location - op.count, op.count);
         NSString* replacement = [[NSString alloc] initWithBytes:op.text.data()

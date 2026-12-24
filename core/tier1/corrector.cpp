@@ -1,5 +1,6 @@
 #include "core/tier1/corrector.h"
 #include "core/text/chars.h"
+#include "core/text/crude_words.h"
 #include <algorithm>
 #include <cmath>
 #include <unordered_set>
@@ -125,6 +126,39 @@ static bool areKeysAdjacent(wchar_t x, wchar_t y) {
 
 static bool isVowel(wchar_t c) {
     return c == L'a' || c == L'e' || c == L'i' || c == L'o' || c == L'u';
+}
+
+// The next consonant of `w` at or after `i`, counting a doubled letter once. 0 at the end.
+static wchar_t nextConsonant(const std::wstring& w, size_t& i) {
+    while (i < w.size() && (isVowel(w[i]) || w[i] == L'y')) ++i;
+    if (i >= w.size()) return 0;
+    const wchar_t c = w[i];
+    while (i < w.size() && w[i] == c) ++i;
+    return c;
+}
+
+// People who misspell a word usually get its consonants right and its vowels or doubled letters wrong:
+// "artical" / "article", "leasure" / "leisure", "comand" / "command".
+static bool soundsLikeSameWord(const std::wstring& a, const std::wstring& b) {
+    if (a.size() < 5 || a.front() != b.front()) return false;
+    size_t i = 0, j = 0;
+    for (;;) {
+        const wchar_t x = nextConsonant(a, i), y = nextConsonant(b, j);
+        if (x != y) return false;
+        if (x == 0) return true;
+    }
+}
+
+// The same word with a letter doubled that should not be, or the other way round: "allready", "unusuall", "whereever".
+static bool differsOnlyInDoubledLetters(const std::wstring& a, const std::wstring& b) {
+    size_t i = 0, j = 0;
+    while (i < a.size() && j < b.size()) {
+        if (a[i] != b[j]) return false;
+        const wchar_t c = a[i];
+        while (i < a.size() && a[i] == c) ++i;
+        while (j < b.size() && b[j] == c) ++j;
+    }
+    return i == a.size() && j == b.size();
 }
 
 // Bonus applied on top of the frequency score for candidates whose relationship to the typed text
@@ -376,6 +410,33 @@ static const std::unordered_map<std::wstring, std::wstring> kCommonExpansions = 
     {L"fo", L"of"},
     {L"og", L"of"},
     {L"ot", L"to"},
+    // Misspellings whose nearest dictionary word is a different word
+    {L"defiantely", L"definitely"},
+    {L"develope", L"develop"},
+    {L"probly", L"probably"},
+    {L"practicle", L"practical"},
+    {L"persue", L"pursue"},
+    {L"sieze", L"seize"},
+    {L"beign", L"being"},
+    {L"itme", L"item"},
+    {L"kwno", L"know"},
+    {L"weher", L"where"},
+    {L"promiss", L"promise"},
+    {L"promisse", L"promise"},
+    {L"choise", L"choice"},
+    {L"notise", L"notice"},
+    {L"complety", L"completely"},
+    {L"eigth", L"eighth"},
+    {L"leasure", L"leisure"},
+    {L"lieing", L"lying"},
+    {L"prepair", L"prepare"},
+    {L"repeate", L"repeat"},
+    {L"competion", L"competition"},
+    {L"nessecary", L"necessary"},
+    {L"manuever", L"maneuver"},
+    {L"alow", L"allow"},
+    {L"prufe", L"proof"},
+    {L"fiter", L"filter"},
     {L"teh", L"the"},
     {L"hte", L"the"},
     {L"het", L"the"},
@@ -1118,6 +1179,23 @@ static bool lookupSplitPart(const std::wstring& part, const SymSpellDict& dict, 
     return false;
 }
 
+// Short or rare words are too easy to hit by accident: "paty" is "party", not "patty".
+static constexpr size_t kLongEnough = 6;
+static constexpr int64_t kCommonWord = 1000000;
+
+static bool isDoubledLetterSlip(const std::wstring& typed, const Suggestion& s) {
+    return typed.size() >= kLongEnough && s.count >= kCommonWord && differsOnlyInDoubledLetters(typed, s.term);
+}
+
+// A very common word with one letter left out.
+static bool isDroppedLetterOf(const std::wstring& typed, const Suggestion& s) {
+    return typed.size() >= kLongEnough && s.distance == 1 && typed.size() + 1 == s.term.size() && s.count >= 20000000;
+}
+
+static constexpr double kDoubledLetterBonus = 2.5;
+static constexpr double kSameSoundBonus1 = 0.5;
+static constexpr double kSameSoundBonus2 = 1.5;
+
 static CorrectionResult correctWordImpl(const std::wstring& typed,
                                         const SymSpellDict& dict,
                                         const AppConfig& cfg,
@@ -1443,6 +1521,8 @@ static CorrectionResult correctWordImpl(const std::wstring& typed,
             continue;
         }
         double score = logCount - s.distance * 2.0 + overlapRatio * 1.5 + typoShapeBonus(lowerTyped, s.term, s.distance);
+        if (isDoubledLetterSlip(lowerTyped, s)) score += kDoubledLetterBonus;
+        else if (s.count >= kCommonWord && soundsLikeSameWord(lowerTyped, s.term)) score += s.distance == 1 ? kSameSoundBonus1 : kSameSoundBonus2;
 
         // Context-aware bigram boost: if this candidate forms a frequent, natural bigram with the previous word
         if (!cleanPrev.empty()) {
@@ -1563,10 +1643,15 @@ static CorrectionResult correctWordImpl(const std::wstring& typed,
         if (!best) {
             preferSplit = (bestSplitScore >= 10.0);
         } else if (best->distance >= 2) {
-            preferSplit = (bestSplitDist == 1 && bestSplitScore >= 12.0);
+            preferSplit = (bestSplitDist == 1 && bestSplitScore >= 12.0) &&
+                          !(bestSplitBiFreq == 0 && soundsLikeSameWord(lowerTyped, best->term));
         } else if (best->distance == 1) {
             if (bestSplitIsCamel) {
                 preferSplit = true;
+            } else if (isDoubledLetterSlip(lowerTyped, *best)) {
+                preferSplit = false; // "allready" is "already", not "all ready"
+            } else if (isDroppedLetterOf(lowerTyped, *best)) {
+                preferSplit = false; // "belive" is "believe", not "be live"
             } else if (bestSplitBiFreq >= 500000 && bestSplitScore >= 20.0 && bestSplitW1.size() >= 2) {
                 preferSplit = true;
             } else if (bestSplitW1 == L"i" && best->term == bestSplitW2 && bestSplitBiFreq >= 500000) {
@@ -1642,5 +1727,11 @@ CorrectionResult correctWord(const std::wstring& typed,
                              bool isSentenceStart,
                              const std::wstring& prevWord,
                              wchar_t delimiter) {
-    return correctWordImpl(typed, dict, cfg, isSentenceStart, prevWord, delimiter, 0);
+    CorrectionResult r = correctWordImpl(typed, dict, cfg, isSentenceStart, prevWord, delimiter, 0);
+    // Leave the word as typed rather than reach for the next best match: whoever meant it does not want "ducking".
+    if (r.didCorrect && toLower(r.corrected) != toLower(typed) && containsCrudeWord(r.corrected)) {
+        r = CorrectionResult{};
+        r.corrected = typed;
+    }
+    return r;
 }

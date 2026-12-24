@@ -14,7 +14,8 @@ class MacTextSwap {
 public:
     enum class Result {
         Done,
-        NotPossible,      // nothing was changed
+        NotPossible,      // nothing was changed: use key events
+        Refused,          // the box disagrees about what precedes the caret, so any edit would damage the text
         SelectedForTyping // the old text is selected but still there: typing the new text will replace it
     };
     ~MacTextSwap();

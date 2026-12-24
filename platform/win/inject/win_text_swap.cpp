@@ -7,8 +7,15 @@ namespace {
 
 constexpr UINT kTimeoutMs = 30;     // a healthy app answers in microseconds
 constexpr UINT kRecoverMs = 300;    // once an edit has begun, finding out how it ended is worth a wait
-constexpr int kLastKeyRetries = 6;  // the app may still be handling the key before this one
+constexpr LONGLONG kLastKeyWaitUs = 6000; // the app may still be handling the key before this one
 constexpr LRESULT kMaxLine = 4000;
+
+LONGLONG nowUs() {
+    LARGE_INTEGER t, f;
+    QueryPerformanceCounter(&t);
+    QueryPerformanceFrequency(&f);
+    return t.QuadPart * 1000000 / f.QuadPart;
+}
 
 struct Selection {
     DWORD from = 0, to = 0;
@@ -65,13 +72,14 @@ WinTextSwap::Result WinTextSwap::replace(const std::wstring& before, int count, 
     // The app must agree about what is in front of the caret, down to the last key typed.
     Selection s;
     bool agrees = false;
-    for (int i = 0; i < kLastKeyRetries && !agrees; ++i) {
-        if (i > 0) Sleep(1);
+    const LONGLONG giveUp = nowUs() + kLastKeyWaitUs;
+    for (bool first = true; !agrees && (first || nowUs() < giveUp); first = false) {
+        if (!first) Sleep(0); // Sleep(1) can take 15 ms
         if (!selection(box, s)) {
             slow_ = box;
             return Result::NotPossible;
         }
-        if (s.from != s.to) return Result::NotPossible;
+        if (s.from != s.to) return Result::Refused;
         std::wstring found;
         agrees = textBefore(box, s.to, before.size(), found) && found == before;
     }

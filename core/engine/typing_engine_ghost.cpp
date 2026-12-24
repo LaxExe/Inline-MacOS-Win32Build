@@ -1,4 +1,5 @@
 // Ghost text: accept handling and the two background workers (instant n-gram layer, then the local model).
+#include "core/text/crude_words.h"
 #include "core/engine/typing_engine.h"
 #include "core/text/chars.h"
 #include <algorithm>
@@ -355,6 +356,7 @@ void TypingEngine::llmWorkerLoop() {
 
         PredictionResult pred = ports_.predictor->predict(req.generation, req.contextKey, req.partialWord,
                                                           maxWordsForLength(req.config->predictionLength));
+        if (containsCrudeWord(req.partialWord + pred.text)) continue;
         if (pred.text.empty() || req.generation != ghostSession_.currentGeneration() || !req.geom.atEditableEnd) continue;
 
         const bool isMidWord = !req.partialWord.empty() && pred.text.front() != L' ';

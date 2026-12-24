@@ -1,5 +1,8 @@
 #include <gtest/gtest.h>
+#include "core/predict/ngram_predictor.h"
+#include "core/text/crude_words.h"
 #include "core/tier1/corrector.h"
+#include <fstream>
 
 class Tier1Test : public ::testing::Test {
 protected:
@@ -443,3 +446,89 @@ TEST_F(Tier1Test, HandlesContextSensitiveShortFormsPossessivesHyphensAndCasing) 
 
 
 
+
+// Real misspellings, one "wrong right" pair per line. Changing a word into a different wrong word is worse than leaving
+// it alone, so both are counted. Tighten the limits when the corrector improves; never loosen them.
+struct Accuracy {
+    int total = 0, fixed = 0, wrong = 0;
+    std::string mistakes;
+};
+static Accuracy measure(const std::string& file, const SymSpellDict& dict, const AppConfig& cfg) {
+    Accuracy a;
+    std::ifstream in(std::string(INLINE_TEST_DATA) + "/" + file);
+    for (std::string typed, want; in >> typed && std::getline(in >> std::ws, want);) {
+        if (!want.empty() && want.back() == '\r') want.pop_back();
+        const auto r = correctWord({typed.begin(), typed.end()}, dict, cfg);
+        const std::string got(r.corrected.begin(), r.corrected.end());
+        ++a.total;
+        if (got == want) ++a.fixed;
+        else if (r.didCorrect) {
+            ++a.wrong;
+            a.mistakes += typed + " -> " + got + " (" + want + ")\n";
+        }
+    }
+    return a;
+}
+TEST_F(Tier1Test, RealMisspellingsAreFixedAndRarelyMadeWorse) {
+    const Accuracy common = measure("common_misspellings.txt", dict, cfg);
+    ASSERT_EQ(common.total, 373);
+    EXPECT_GE(common.fixed, 356) << common.mistakes;
+    EXPECT_LE(common.wrong, 4) << common.mistakes;
+    const Accuracy more = measure("held_out_misspellings.txt", dict, cfg);
+    ASSERT_EQ(more.total, 217);
+    EXPECT_GE(more.fixed, 209) << more.mistakes;
+    EXPECT_LE(more.wrong, 2) << more.mistakes;
+}
+TEST_F(Tier1Test, RespellsInsteadOfSplitting) {
+    for (auto [typed, want] : {std::pair{L"allready", L"already"}, {L"belive", L"believe"}, {L"comand", L"command"},
+                               {L"anounce", L"announce"}, {L"whereever", L"wherever"}, {L"unusuall", L"unusual"}}) {
+        EXPECT_EQ(correctWord(typed, dict, cfg).corrected, want);
+    }
+    for (auto [typed, want] : {std::pair{L"ofthe", L"of the"}, {L"tobe", L"to be"}, {L"havebeen", L"have been"}, {L"alot", L"a lot"}}) {
+        EXPECT_EQ(correctWord(typed, dict, cfg).corrected, want);
+    }
+}
+TEST_F(Tier1Test, ShortWordsDoNotTurnIntoRareDoubledOnes) {
+    EXPECT_EQ(correctWord(L"paty", dict, cfg).corrected, L"party");
+    EXPECT_EQ(correctWord(L"setthe", dict, cfg).corrected, L"set the");
+}
+
+TEST_F(Tier1Test, NeverCorrectsAnythingIntoACrudeWord) {
+    std::ifstream in("dictionaries/frequency_dictionary_en_82_765.txt");
+    int crude = 0;
+    for (std::string line; std::getline(in, line);) {
+        const std::string s = line.substr(0, line.find(' '));
+        const std::wstring w(s.begin(), s.end());
+        if (!isCrudeWord(w)) continue;
+        ++crude;
+        EXPECT_EQ(correctWord(w, dict, cfg).corrected, w) << "typed on purpose, so left alone";
+        for (size_t i = 0; i < w.size(); ++i) {
+            std::wstring dropped = w, doubled = w, swapped = w;
+            dropped.erase(i, 1);
+            doubled.insert(i, 1, w[i]);
+            if (i + 1 < w.size()) std::swap(swapped[i], swapped[i + 1]);
+            for (const std::wstring& typed : {dropped, doubled, swapped}) {
+                const auto r = correctWord(typed, dict, cfg);
+                EXPECT_FALSE(typed != w && r.didCorrect && !isCrudeWord(typed) && containsCrudeWord(r.corrected)) << s;
+            }
+        }
+    }
+    EXPECT_GT(crude, 60);
+}
+TEST_F(Tier1Test, NeverSuggestsACrudeWord) {
+    const NgramPredictor ngram(dict);
+    std::ifstream in("dictionaries/frequency_dictionary_en_82_765.txt");
+    int asked = 0, offered = 0;
+    for (std::string line; std::getline(in, line) && asked < 60000;) {
+        const std::string s = line.substr(0, line.find(' '));
+        const std::wstring w(s.begin(), s.end());
+        for (size_t cut = 0; cut <= std::min<size_t>(w.size(), 4); cut += 2) {
+            const std::wstring partial = cut == 0 ? L"" : w.substr(0, cut);
+            const auto p = ngram.predict({cut == 0 ? w : std::wstring(L"the")}, partial, AppConfig::PredictionLength::Verbose);
+            ++asked;
+            offered += p.text.empty() ? 0 : 1;
+            ASSERT_FALSE(!p.text.empty() && containsCrudeWord(partial + p.text)) << s << " " << cut;
+        }
+    }
+    EXPECT_GT(offered, 20000) << "suggestions should still work";
+}
