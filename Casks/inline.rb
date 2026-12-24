@@ -1,6 +1,6 @@
 cask "inline" do
-  version "1.14"
-  sha256 "2ebb8d2907418a211570c988133454b220bbd8dcdd9cfe71878ed36de793d235"
+  version "1.15"
+  sha256 "3199293c62478176b65a923a29c034274830b000204bced06c0f9892a2a37fa6"
 
   url "https://github.com/LaxExe/Inline-MacOS-Win32Build/releases/download/v#{version}/Inline-v#{version}-macOS.dmg"
   name "Inline"
@@ -12,8 +12,7 @@ cask "inline" do
     strategy :github_latest
   end
 
-  depends_on arch: :arm64
-  depends_on macos: :tahoe
+  depends_on macos: :monterey
 
   app "Inline.app"
 
