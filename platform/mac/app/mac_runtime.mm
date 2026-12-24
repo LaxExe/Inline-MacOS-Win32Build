@@ -69,7 +69,9 @@ public:
         engine_.start();
         injector_.start();
         hook_.setKeyFilterCallback([this](const RawKeyEvent& raw, bool active) {
-            return raw.type == kCGEventKeyDown && engine_.onKey(translateMacKey(raw), active);
+            if (raw.type != kCGEventKeyDown) return false;
+            injector_.noteKey(raw.timestampNs);
+            return engine_.onKey(translateMacKey(raw), active);
         });
         return hook_.start();
     }

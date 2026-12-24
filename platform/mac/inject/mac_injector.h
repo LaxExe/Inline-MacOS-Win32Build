@@ -23,6 +23,9 @@ public:
     void setValidToken(InjectionOp::Source source, int token) override;
     void clearQueue() override;
 
+    // Every key the user presses, before the engine sees it. The time is the event's own.
+    void noteKey(uint64_t eventTimestamp);
+
     // One edit as key presses. An app redraws whenever it catches up with its events, so each event between the first
     // deletion and the finished word is a chance to see the word half fixed. releaseLast moves the key releases after
     // that point. Never mark the presses as repeats: macOS merges those and too little is deleted.
@@ -39,6 +42,9 @@ private:
     std::function<void(CGEventRef)> sink_;
     bool releaseLastForTest_ = false;
     MacTextSwap swap_;
+    uint64_t lastKeyNs_ = 0;
+    uint64_t lastKeyEditNs_ = 0;
+    bool machineSpeed_ = false;
 
     std::atomic<bool> running_{false};
     std::thread injectorThread_;

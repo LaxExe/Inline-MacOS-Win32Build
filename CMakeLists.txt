@@ -1,9 +1,9 @@
 cmake_minimum_required(VERSION 3.20)
 
 if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin" AND NOT CMAKE_TOOLCHAIN_FILE)
-    project(Inline VERSION 1.14.0 LANGUAGES C CXX OBJC OBJCXX)
+    project(Inline VERSION 1.15.0 LANGUAGES C CXX OBJC OBJCXX)
 else()
-    project(Inline VERSION 1.14.0 LANGUAGES C CXX)
+    project(Inline VERSION 1.15.0 LANGUAGES C CXX)
 endif()
 
 option(INLINE_BUILD_GUI "Build the Qt application (off = engine, platform layer and tests only)" ON)
@@ -24,6 +24,14 @@ endif()
 
 if(INLINE_BUILD_GUI)
     find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Test)
+    # Qt 6.8 asks for AGL, which the macOS 26 SDK no longer has. Nothing here or in Qt Widgets uses it.
+    if(APPLE AND TARGET WrapOpenGL::WrapOpenGL)
+        get_target_property(INLINE_GL_LIBS WrapOpenGL::WrapOpenGL INTERFACE_LINK_LIBRARIES)
+        if(INLINE_GL_LIBS)
+            list(FILTER INLINE_GL_LIBS EXCLUDE REGEX "AGL")
+            set_target_properties(WrapOpenGL::WrapOpenGL PROPERTIES INTERFACE_LINK_LIBRARIES "${INLINE_GL_LIBS}")
+        endif()
+    endif()
 endif()
 
 # GoogleTest

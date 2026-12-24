@@ -9,6 +9,7 @@ inline constexpr char kFlickerFixed[] = "So the people receive it definitely bec
 // A page that watches itself being corrected. A fix is under way from its first deletion until the text ends in a
 // space again; every animation frame in between is a frame in which the user could see a half-fixed word.
 // busyMs makes each key press cost that much page time, as it does in heavy web apps.
+// The first letter is ignored: a browser that is still waking up cannot say what precedes it, so that word is left alone.
 // The window title reports "fix:<count> half:<frames> avg:<us> max:<us> text:<right|wrong>;".
 inline void writeFlickerPage(const std::string& path, int busyMs) {
     std::ofstream(path) << R"(<!doctype html><title>loading</title><textarea id=t autofocus spellcheck=false rows=8 cols=60></textarea>
@@ -20,6 +21,6 @@ t.oninput=()=>{const v=t.value,now=performance.now();
   else if(fixing&&v.endsWith(' ')){fixing=false;n++;const d=now-start;sum+=d;if(d>max)max=d;}
   last=v;};
 (function frame(){if(fixing)half++;requestAnimationFrame(frame);})();
-setInterval(()=>{document.title='fix:'+n+' half:'+half+' avg:'+Math.round(1000*sum/(n||1))+' max:'+Math.round(1000*max)+' text:'+(t.value.startsWith(want)?'right':'wrong '+t.value.slice(0,120))+';';},200);
+setInterval(()=>{document.title='fix:'+n+' half:'+half+' avg:'+Math.round(1000*sum/(n||1))+' max:'+Math.round(1000*max)+' text:'+(t.value.slice(1).startsWith(want.slice(1))?'right':'wrong '+t.value.slice(0,120))+';';},200);
 </script>)";
 }

@@ -4,6 +4,7 @@
 #include "platform/win/inject/win_text_swap.h"
 #include "platform/win/win_common.h"
 #include <atomic>
+#include <chrono>
 #include <vector>
 
 // The physical key being processed right now, so a correction can end by replaying it verbatim.
@@ -33,11 +34,27 @@ public:
     bool executeImmediate(const InjectionOp& op) override;
 
     // Hook thread only.
-    void setTriggerKey(const TriggerKey& key) { trigger_ = key; triggerReplayed_ = false; }
+    void setTriggerKey(const TriggerKey& key) {
+        trigger_ = key;
+        triggerReplayed_ = false;
+        settled_ = nowUs() - handledUs_ > kFastestTypingUs && nowUs() - keyEditUs_ > kSettleUs;
+    }
+    void keyHandled() { handledUs_ = nowUs(); }
     bool triggerReplayed() const { return triggerReplayed_; }
 
 private:
     TriggerKey trigger_;
+    // A direct replacement needs everything typed so far to have reached the app. Text sent by another program arrives
+    // faster than anyone types, and keys we pressed for an earlier edit may still be queued. Key events are always safe:
+    // Windows keeps them in order.
+    static constexpr int64_t kFastestTypingUs = 1000;
+    static constexpr int64_t kSettleUs = 250000;
+    static int64_t nowUs() {
+        return std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    }
+    bool settled_ = false;
+    int64_t handledUs_ = 0;
+    int64_t keyEditUs_ = 0;
     WinTextSwap swap_;
     bool triggerReplayed_ = false;
 };

@@ -7,9 +7,8 @@ namespace {
 
 constexpr float kTimeoutSeconds = 0.03f;     // a healthy app answers in well under a millisecond
 constexpr float kRecoverSeconds = 0.3f;      // once an edit has begun, finding out how it ended is worth a wait
-// The app may still be handling the keys before this one. At typing speed it never is, but dictation and text expanders
-// send whole sentences at once.
-constexpr int kLastKeyRetries = 80;
+// The app may still be handling the key before this one.
+constexpr CFTimeInterval kLastKeyWait = 0.025;
 constexpr useconds_t kLastKeyPauseUs = 1000;
 
 template <typename T>
@@ -121,10 +120,11 @@ MacTextSwap::Result MacTextSwap::replace(pid_t pid, const InjectionOp& op) {
         const auto expected = static_cast<CFIndex>(op.before.size());
         CFRange caret = CFRangeMake(-1, 0);
         bool agrees = false;
-        for (int i = 0; i < kLastKeyRetries && !agrees; ++i) {
-            if (i > 0) usleep(kLastKeyPauseUs);
+        const CFAbsoluteTime giveUp = CFAbsoluteTimeGetCurrent() + kLastKeyWait;
+        for (bool first = true; !agrees && (first || CFAbsoluteTimeGetCurrent() < giveUp); first = false) {
+            if (!first) usleep(kLastKeyPauseUs);
             if (!caretRange(el, caret)) return Result::NotPossible;
-            if (caret.length != 0) continue; // an address bar completing what is being typed
+            if (caret.length != 0) return Result::Refused; // an address bar completing what is being typed
             agrees = caret.location >= expected &&
                      endsWithExpected(textIn(el, CFRangeMake(caret.location - expected, expected)), op.before);
         }

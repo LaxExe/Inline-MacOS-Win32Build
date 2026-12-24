@@ -8,6 +8,8 @@
 #include "gui/platform_text.h"
 #include "gui/tray_state.h"
 #include "platform/platform_system.h"
+#include <QDesktopServices>
+#include <QUrl>
 #include <QApplication>
 #include <QDir>
 #include <QFile>
@@ -330,6 +332,10 @@ void MainTrayApp::setupTray() {
     trayMenu_->addSeparator();
 
     trayMenu_->addAction(tr("Inline Settings..."), this, &MainTrayApp::openPreferences);
+    // Opens the download page. Inline itself never goes online, so it cannot check on its own.
+    trayMenu_->addAction(tr("Check for Updates... (you have %1)").arg(INLINE_VERSION), this, []() {
+        QDesktopServices::openUrl(QUrl("https://github.com/LaxExe/Inline-MacOS-Win32Build/releases/latest"));
+    });
     QMenu* more = trayMenu_->addMenu(tr("Help"));
     more->addAction(tr("Setup Guide..."), this, [this]() { openWalkthrough(); });
 #ifdef _WIN32

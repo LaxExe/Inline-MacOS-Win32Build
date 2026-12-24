@@ -375,6 +375,19 @@ TEST_F(E2E, AnAppsOwnUndoStillWorksAfterAFix) {
         EXPECT_EQ(std::wstring(L"I saw the I saw teh ").find(undone.substr(0, 5)), 0u) << wideToUtf8(undone);
     }
 }
+TEST_F(E2E, TheSameMistakeTwiceInABurst) {
+    for (int field : {kEdit, kRich}) {
+        for (int round = 0; round < 6; ++round) {
+            SendMessageW(box(field), WM_SETTEXT, 0, reinterpret_cast<LPARAM>(L""));
+            if (rt) rt->engine().requestClear();
+            focus(field);
+            delayMs = 0;
+            type(L"so becuase. becuase becuase teh teh, teh end ");
+            EXPECT_EQ(textOf(field), L"So because. Because because the the, the end ") << "field " << field;
+            if (!rt) break;
+        }
+    }
+}
 TEST_F(E2E, NeverEditsAroundTextTheBoxFilledInItself) {
     if (!rt) GTEST_SKIP();
     for (int field : {kEdit, kRich}) {
@@ -558,7 +571,7 @@ TEST_F(E2E, HookStaysFarInsideTheTimeLimit) {
               << " refused=" << s.injectFailures << " hookEvents=" << rt->hook().eventCount()
               << " worstCallback=" << rt->hook().worstCallbackUs() << "us recoveries=" << rt->monitor().hookRecoveries() << "\n";
     EXPECT_LT(rt->hook().worstCallbackUs(), 150000);
-    EXPECT_EQ(s.injectFailures, 0u);
+    EXPECT_LE(s.injectFailures, 2u) << "only NeverEditsAroundTextTheBoxFilledInItself should be refused";
 }
 
 // ----- ghost text -------------------------------------------------------------------------------------------

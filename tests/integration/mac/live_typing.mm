@@ -308,11 +308,18 @@ TEST_F(Live, FixesInsideAParagraphLeaveTheRestAlone) {
     type("recieve ");
     EXPECT_EQ(textOf(kTextView), "first receive  last");
 }
-TEST_F(Live, TypingFasterThanTheAppCanFollowIsStillRight) {
-    focus(kTextView);
-    delayMs = 0;
-    type("I saw teh cat and recieved it becuase thier dog definately ran. ");
-    EXPECT_EQ(textOf(kTextView), "I saw the cat and received it because their dog definitely ran. ");
+TEST_F(Live, TextSentByAnotherProgramArrivesUntouched) {
+    for (int round = 0; round < 3; ++round) {
+        ask("set|1|");
+        rt->engine().requestClear();
+        focus(kTextView);
+        delayMs = 0;
+        type("I saw teh cat and recieved it becuase thier dog definately ran.");
+        EXPECT_EQ(textOf(kTextView), "I saw teh cat and recieved it becuase thier dog definately ran.");
+        delayMs = 30;
+        type(" now teh "); // and a person typing afterwards is corrected again
+        EXPECT_EQ(textOf(kTextView), "I saw teh cat and recieved it becuase thier dog definately ran. Now the ");
+    }
 }
 TEST_F(Live, EnterNeverCorrects) {
     focus(kTextView);
@@ -484,21 +491,6 @@ struct Browser : Live {
         EXPECT_NE(report.find("fix:"), std::string::npos);
         EXPECT_EQ(report.find("fix:0 "), std::string::npos) << "nothing was corrected";
         EXPECT_NE(report.find("text:right"), std::string::npos) << report;
-        for (int burst = 0; burst < 3 && busyMs == 0; ++burst) { // dictation and text expanders send everything at once
-            ask("focus|1"); // forget the page, then come back to it
-            [[NSRunningApplication runningApplicationWithProcessIdentifier:pid] activateWithOptions:NSApplicationActivateAllWindows];
-            usleep(700000);
-            key(kVK_ANSI_A, kCGEventFlagMaskCommand);
-            key(kVK_Delete);
-            usleep(300000);
-            rt->engine().requestClear();
-            rt->engine().notifyCaretJump(CaretJump::Focus);
-            usleep(300000);
-            delayMs = 0;
-            type(kFlickerTyped);
-            usleep(1500000);
-            std::cout << "[ flicker ] Chrome, burst   " << frontTitle(pid) << "\n";
-        }
         [browser terminate];
         [browser waitUntilExit];
         usleep(500000);

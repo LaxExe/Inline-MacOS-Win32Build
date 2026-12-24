@@ -1,5 +1,5 @@
 # Builds dist/Inline-v<version>-Windows-Setup.exe from a finished build.
-param([string]$BuildDir = "build", [string]$Version = "1.14.0")
+param([string]$BuildDir = "build", [string]$Version = "1.15.0")
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 $gui = Join-Path $root "$BuildDir/gui"

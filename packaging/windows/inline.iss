@@ -1,6 +1,6 @@
 ; Per-user installer: no administrator prompt, installs to %LOCALAPPDATA%\Programs\Inline.
 #ifndef AppVersion
-  #define AppVersion "1.14.0"
+  #define AppVersion "1.15.0"
 #endif
 [Setup]
 AppId={{6B1F5C1E-7D0B-4B7E-9C0F-1A5D3E6F8A21}

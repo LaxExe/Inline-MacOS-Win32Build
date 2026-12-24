@@ -141,6 +141,7 @@ bool WinKeyboardHook::handle(WPARAM wParam, const KBDLLHOOKSTRUCT& kb) {
         swallow = false;
     }
     inHandler_ = false;
+    injector_.keyHandled();
     const int64_t us = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count();
     if (us > worstUs_.load(std::memory_order_relaxed)) worstUs_.store(us, std::memory_order_relaxed);
 

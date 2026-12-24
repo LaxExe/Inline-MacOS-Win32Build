@@ -3,6 +3,8 @@
 #include "core/injection/token_validation.h"
 #include "core/injection/priority_queue.h"
 #include <chrono>
+#include <mach/mach_time.h>
+#include <time.h>
 #include <algorithm>
 #include <string>
 #include <vector>
@@ -61,8 +63,6 @@ static void ensureFrontAppWatcher() {
 }
 
 static void postEvent(CGEventRef e) {
-    static const bool session = getenv("INLINE_POST_SESSION") != nullptr; // EXPERIMENT
-    if (session) return CGEventPost(kCGSessionEventTap, e);
     pid_t targetPid = gFrontmostPid.load();
     if (targetPid <= 0) {
         NSRunningApplication* front = [[NSWorkspace sharedWorkspace] frontmostApplication];
@@ -167,11 +167,30 @@ int MacInjector::getValidToken(InjectionOp::Source source) const {
     return 0;
 }
 
+// Nobody presses two keys this close together. Dictation, text expanders and password managers do.
+static constexpr uint64_t kFastestTypingNs = 2'000'000;
+static constexpr uint64_t kSettleNs = 250'000'000;
+
+void MacInjector::noteKey(uint64_t eventTimestamp) {
+    // Event times are documented as nanoseconds, but on Apple Silicon they count in ticks of the system timer.
+    static const mach_timebase_info_data_t base = [] { mach_timebase_info_data_t b; mach_timebase_info(&b); return b; }();
+    const uint64_t nowNs = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    const uint64_t asTicks = eventTimestamp * base.numer / base.denom;
+    const auto away = [&](uint64_t t) { return t > nowNs ? t - nowNs : nowNs - t; };
+    const uint64_t t = away(asTicks) < away(eventTimestamp) ? asTicks : eventTimestamp;
+    machineSpeed_ = lastKeyNs_ != 0 && t >= lastKeyNs_ && t - lastKeyNs_ < kFastestTypingNs;
+    lastKeyNs_ = t;
+}
+
 bool MacInjector::executeImmediate(const InjectionOp& op) {
+    // Text arriving all at once: keys already on their way to the app would mix with ours. Leave it exactly as sent.
+    if (machineSpeed_ && op.count > 0) return false;
     if (op.type == InjectionOp::MOVE_CARET) return true;
     const int backspaces = op.type == InjectionOp::TYPE_TEXT ? 0 : op.count;
     const std::wstring text = op.type == InjectionOp::BACKSPACE_N ? std::wstring() : op.text;
-    if (!sink_ && !op.before.empty()) {
+    const uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    // Keys we pressed ourselves may still be on their way, and the text before the caret would be out of date.
+    if (!sink_ && !op.before.empty() && now - lastKeyEditNs_ > kSettleNs) {
         switch (swap_.replace(gFrontmostPid.load(), op)) {
             case MacTextSwap::Result::Done: return true;
             case MacTextSwap::Result::SelectedForTyping: return postEdit(text.empty() ? 1 : 0, text, false);
@@ -179,6 +198,7 @@ bool MacInjector::executeImmediate(const InjectionOp& op) {
             case MacTextSwap::Result::NotPossible: break;
         }
     }
+    lastKeyEditNs_ = now;
     return postEdit(backspaces, text, sink_ ? releaseLastForTest_ : gFrontIsBrowser.load());
 }
 
