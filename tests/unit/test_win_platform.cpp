@@ -72,6 +72,13 @@ TEST(InputBatch, UndoTypesPlainText) {
     EXPECT_TRUE(b.back().ki.dwFlags & KEYEVENTF_UNICODE);
 }
 
+TEST(TextSwap, OnlyWindowsOwnTextBoxes) {
+    for (const wchar_t* c : {L"Edit", L"EDIT", L"RICHEDIT50W", L"RichEditD2DPT", L"RichEdit20W"}) EXPECT_TRUE(isNativeTextBoxClass(c));
+    for (const wchar_t* c : {L"Chrome_RenderWidgetHostHWND", L"_WwG", L"Scintilla", L"ConsoleWindowClass", L"RichEdit", L""}) {
+        EXPECT_FALSE(isNativeTextBoxClass(c));
+    }
+}
+
 TEST(KeyTranslation, UsQwerty) {
     const HKL us = layout(L"00000409");
     EXPECT_EQ(translate('A', {}, us).ch, L'a');

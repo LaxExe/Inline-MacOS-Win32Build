@@ -5,6 +5,7 @@
 
 #include "core/engine/typing_engine.h"
 #include "core/buffers/word_boundary.h"
+#include <gtest/gtest.h>
 #include <map>
 #include <memory>
 #include <string>
@@ -39,6 +40,14 @@ public:
     bool executeImmediate(const InjectionOp& op) override {
         if (refuseInjection) return false;
         ops.push_back(op);
+        if (!op.before.empty()) { // the promise that direct replacement relies on
+            const std::wstring here = before();
+            const size_t n = op.before.size();
+            EXPECT_GE(n, static_cast<size_t>(op.count));
+            EXPECT_TRUE(here.size() >= n && here.compare(here.size() - n, n, op.before) == 0)
+                << std::string(op.before.begin(), op.before.end()) << " | " << std::string(here.begin(), here.end());
+            ++editsWithKnownText;
+        }
         for (int i = 0; i < op.count; ++i) doc().backspace();
         doc().insert(op.text);
         return true;
@@ -108,6 +117,7 @@ public:
     std::wstring before() { return doc().text.substr(0, doc().caret); }
 
     std::vector<FakeDoc> docs{FakeDoc{}};
+    size_t editsWithKnownText = 0;
     size_t active = 0;
     ProbeMode probeMode = ProbeMode::Prompt;
     int lateKeys = 2;

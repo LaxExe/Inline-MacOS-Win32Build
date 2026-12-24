@@ -38,6 +38,15 @@ CFTypeRef copyAttribute(AXUIElementRef el, CFStringRef name, CFTypeID type) {
     return nullptr;
 }
 
+// Chromium and Electron often answer for their window before they answer for the app.
+AXUIElementRef copyFocusedElement(AXUIElementRef app) {
+    if (CFTypeRef el = copyAttribute(app, kAXFocusedUIElementAttribute, AXUIElementGetTypeID())) return static_cast<AXUIElementRef>(el);
+    CFHolder<AXUIElementRef> window(static_cast<AXUIElementRef>(copyAttribute(app, kAXFocusedWindowAttribute, AXUIElementGetTypeID())));
+    if (!window) return nullptr;
+    AXUIElementSetMessagingTimeout(window.get(), kAxTimeoutSeconds);
+    return static_cast<AXUIElementRef>(copyAttribute(window.get(), kAXFocusedUIElementAttribute, AXUIElementGetTypeID()));
+}
+
 std::wstring wide(CFStringRef s) {
     if (!s) return {};
     const CFIndex n = CFStringGetLength(s);
@@ -142,8 +151,7 @@ bool MacCaretContext::focusReallyMoved() {
         if (pid <= 0 || pid == getpid()) return false;
         CFHolder<AXUIElementRef> app(AXUIElementCreateApplication(pid));
         AXUIElementSetMessagingTimeout(app.get(), kAxTimeoutSeconds);
-        CFHolder<AXUIElementRef> now(static_cast<AXUIElementRef>(
-            copyAttribute(app.get(), kAXFocusedUIElementAttribute, AXUIElementGetTypeID())));
+        CFHolder<AXUIElementRef> now(copyFocusedElement(app.get()));
         if (!now || (lastFocus_ && CFEqual(now.get(), lastFocus_))) return false;
         CFHolder<CFStringRef> role(static_cast<CFStringRef>(copyAttribute(now.get(), kAXRoleAttribute, CFStringGetTypeID())));
         const std::string name = narrow(role.get());
@@ -216,8 +224,7 @@ CaretProbe MacCaretContext::look() {
         CFHolder<AXUIElementRef> app(AXUIElementCreateApplication(pid));
         if (!app) return out;
         AXUIElementSetMessagingTimeout(app.get(), kAxTimeoutSeconds);
-        CFHolder<AXUIElementRef> focused(static_cast<AXUIElementRef>(
-            copyAttribute(app.get(), kAXFocusedUIElementAttribute, AXUIElementGetTypeID())));
+        CFHolder<AXUIElementRef> focused(copyFocusedElement(app.get()));
         if (!focused) return out;
         rememberFocus(focused.get());
         AXUIElementSetMessagingTimeout(focused.get(), kAxTimeoutSeconds);

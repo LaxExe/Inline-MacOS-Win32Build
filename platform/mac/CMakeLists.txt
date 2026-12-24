@@ -23,6 +23,7 @@ add_library(mac_platform_lib STATIC
     power/power_monitor.mm
     predict/predictor_client.mm
     inject/mac_injector.mm
+    inject/mac_text_swap.mm
     login/login_item.mm
     hotkey/global_hotkey.mm
 )

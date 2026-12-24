@@ -20,6 +20,6 @@ t.oninput=()=>{const v=t.value,now=performance.now();
   else if(fixing&&v.endsWith(' ')){fixing=false;n++;const d=now-start;sum+=d;if(d>max)max=d;}
   last=v;};
 (function frame(){if(fixing)half++;requestAnimationFrame(frame);})();
-setInterval(()=>{document.title='fix:'+n+' half:'+half+' avg:'+Math.round(1000*sum/(n||1))+' max:'+Math.round(1000*max)+' text:'+(t.value.startsWith(want)?'right':'wrong')+';';},200);
+setInterval(()=>{document.title='fix:'+n+' half:'+half+' avg:'+Math.round(1000*sum/(n||1))+' max:'+Math.round(1000*max)+' text:'+(t.value.startsWith(want)?'right':'wrong '+t.value.slice(0,120))+';';},200);
 </script>)";
 }

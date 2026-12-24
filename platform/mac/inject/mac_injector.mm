@@ -12,6 +12,24 @@
 #include <Carbon/Carbon.h>
 
 static std::atomic<pid_t> gFrontmostPid{0};
+static std::atomic<bool> gFrontIsBrowser{false};
+
+// Safari, or anything built on Chromium: those ship a framework named after themselves, "Google Chrome Framework".
+static bool isBrowserLike(NSRunningApplication* app) {
+    if ([app.bundleIdentifier hasPrefix:@"com.apple.Safari"]) return true;
+    NSURL* frameworks = [app.bundleURL URLByAppendingPathComponent:@"Contents/Frameworks"];
+    if (!frameworks) return false;
+    for (NSString* name in [NSFileManager.defaultManager contentsOfDirectoryAtPath:frameworks.path error:nil]) {
+        if ([name hasSuffix:@" Framework.framework"]) return true;
+    }
+    return false;
+}
+
+static void rememberFrontApp(NSRunningApplication* app) {
+    if (!app) return;
+    gFrontmostPid.store(app.processIdentifier);
+    gFrontIsBrowser.store(isBrowserLike(app));
+}
 
 @interface FrontAppWatcher : NSObject
 @end
@@ -20,10 +38,7 @@ static std::atomic<pid_t> gFrontmostPid{0};
 - (instancetype)init {
     self = [super init];
     if (self) {
-        NSRunningApplication* front = [[NSWorkspace sharedWorkspace] frontmostApplication];
-        if (front) {
-            gFrontmostPid.store([front processIdentifier]);
-        }
+        rememberFrontApp([[NSWorkspace sharedWorkspace] frontmostApplication]);
         [[[NSWorkspace sharedWorkspace] notificationCenter] addObserver:self
                                                                selector:@selector(appActivated:)
                                                                    name:NSWorkspaceDidActivateApplicationNotification
@@ -32,10 +47,7 @@ static std::atomic<pid_t> gFrontmostPid{0};
     return self;
 }
 - (void)appActivated:(NSNotification*)note {
-    NSRunningApplication* app = note.userInfo[NSWorkspaceApplicationKey];
-    if (app) {
-        gFrontmostPid.store([app processIdentifier]);
-    }
+    rememberFrontApp(note.userInfo[NSWorkspaceApplicationKey]);
 }
 @end
 
@@ -154,13 +166,17 @@ int MacInjector::getValidToken(InjectionOp::Source source) const {
 }
 
 bool MacInjector::executeImmediate(const InjectionOp& op) {
-    switch (op.type) {
-        case InjectionOp::BACKSPACE_N: return postEdit(op.count, {});
-        case InjectionOp::TYPE_TEXT: return postEdit(0, op.text);
-        case InjectionOp::REPLACE_TEXT: return postEdit(op.count, op.text);
-        case InjectionOp::MOVE_CARET: break;
+    if (op.type == InjectionOp::MOVE_CARET) return true;
+    const int backspaces = op.type == InjectionOp::TYPE_TEXT ? 0 : op.count;
+    const std::wstring text = op.type == InjectionOp::BACKSPACE_N ? std::wstring() : op.text;
+    if (!sink_ && !op.before.empty()) {
+        switch (swap_.replace(gFrontmostPid.load(), op)) {
+            case MacTextSwap::Result::Done: return true;
+            case MacTextSwap::Result::SelectedForTyping: return postEdit(text.empty() ? 1 : 0, text, false);
+            case MacTextSwap::Result::NotPossible: break;
+        }
     }
-    return true;
+    return postEdit(backspaces, text, sink_ ? releaseLastForTest_ : gFrontIsBrowser.load());
 }
 
 // CGEventKeyboardSetUnicodeString accepts several characters, so a whole corrected word goes out as one press.
@@ -219,79 +235,21 @@ void MacInjector::postText(const std::wstring& text) {
     }
 }
 
-static int editMode(); // EXPERIMENT
 void MacInjector::post(CGEventRef e) {
     if (sink_) sink_(e);
-    else if (editMode() == 3) CGEventPost(kCGSessionEventTap, e);
     else postEvent(e);
 }
 
-// Every press first, every release afterwards. An app redraws whenever it catches up with its events, so each one that
-// stands between the first deletion and the finished word is a chance to see the word half fixed. Repeated presses
-// without a release are what a held key looks like, so apps already cope with them.
-// EXPERIMENT
-static int editMode() { static const int m = getenv("INLINE_EDIT_MODE") ? atoi(getenv("INLINE_EDIT_MODE")) : 0; return m; }
-static bool axReplace(int backspaces, const std::wstring& text) {
-    const auto t0 = std::chrono::steady_clock::now();
-    const char* why = "ok";
-    auto us = [&] { return (long long)std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count(); };
-    AXUIElementRef app = AXUIElementCreateApplication(gFrontmostPid.load());
-    AXUIElementSetMessagingTimeout(app, 0.05f);
-    CFTypeRef el = nullptr, rv = nullptr;
-    bool done = false;
-    long long looked = 0;
-    if (AXUIElementCopyAttributeValue(app, kAXFocusedUIElementAttribute, &el) != kAXErrorSuccess || !el) why = "no element";
-    else {
-        AXUIElementRef e = (AXUIElementRef)el;
-        static CFTypeRef described = nullptr;
-        if (!described || !CFEqual(described, el)) {
-            described = CFRetain(el);
-            CFArrayRef a = nullptr, b = nullptr;
-            AXUIElementCopyParameterizedAttributeNames(e, &a);
-            Boolean textSet = false, rangeSet = false;
-            AXUIElementIsAttributeSettable(e, kAXSelectedTextAttribute, &textSet);
-            AXUIElementIsAttributeSettable(e, kAXSelectedTextRangeAttribute, &rangeSet);
-            NSLog(@"[ ax ] text settable %d range settable %d params %@", textSet, rangeSet, [(__bridge NSArray*)a componentsJoinedByString:@" "]);
-            (void)b;
-        }
-        CFRange sel{};
-        if (AXUIElementCopyAttributeValue(e, kAXSelectedTextRangeAttribute, &rv) != kAXErrorSuccess || !rv) why = "no range";
-        else {
-            AXValueGetValue((AXValueRef)rv, kAXValueTypeCFRange, &sel);
-            looked = us();
-            CFRange want = CFRangeMake(sel.location - backspaces, backspaces);
-            AXValueRef w = AXValueCreate(kAXValueTypeCFRange, &want);
-            CFStringRef s = (__bridge_retained CFStringRef)[[NSString alloc] initWithBytes:text.data() length:text.size() * sizeof(wchar_t) encoding:NSUTF32LittleEndianStringEncoding];
-            if (want.location < 0 || sel.length) why = "bad range";
-            else if (AXUIElementSetAttributeValue(e, kAXSelectedTextRangeAttribute, w) != kAXErrorSuccess) why = "range refused";
-            else if (AXUIElementSetAttributeValue(e, kAXSelectedTextAttribute, s) != kAXErrorSuccess) why = "text refused";
-            else done = true;
-            CFRelease(s); CFRelease(w);
-        }
-    }
-    if (rv) CFRelease(rv);
-    if (el) CFRelease(el);
-    CFRelease(app);
-    static int n = 0;
-    if (n++ < 6) NSLog(@"[ ax ] %s looked %lld total %lld us", why, looked, us());
-    return done;
-}
-
-bool MacInjector::postEdit(int backspaces, const std::wstring& text) {
+bool MacInjector::postEdit(int backspaces, const std::wstring& text, bool releaseLast) {
     if (!backspaceDownEvent_ || !backspaceUpEvent_ || !unicodeDownEvent_ || !unicodeUpEvent_) return false;
-    const int mode = editMode(); // 0 pairs, 1 no-repeat downs then ups, 2 accessibility, 3 as 0 but through the session tap
-    if (mode == 2 && !sink_ && axReplace(backspaces, text)) return true;
     CGEventSetFlags(backspaceDownEvent_, 0);
+    CGEventSetFlags(backspaceUpEvent_, 0);
     for (int i = 0; i < backspaces; ++i) {
-        CGEventSetIntegerValueField(backspaceDownEvent_, kCGKeyboardEventAutorepeat, 0);
         post(backspaceDownEvent_);
-        if (mode != 1) post(backspaceUpEvent_);
+        if (!releaseLast) post(backspaceUpEvent_);
     }
     postText(text);
-    if (backspaces > 0 && mode == 1) {
-        CGEventSetFlags(backspaceUpEvent_, 0);
-        post(backspaceUpEvent_);
-    }
+    if (releaseLast && backspaces > 0) post(backspaceUpEvent_);
     if (!text.empty()) {
         CGEventSetFlags(unicodeUpEvent_, 0);
         post(unicodeUpEvent_);

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/interfaces/IInjector.h"
+#include "platform/win/inject/win_text_swap.h"
 #include "platform/win/win_common.h"
 #include <atomic>
 #include <vector>
@@ -37,5 +38,6 @@ public:
 
 private:
     TriggerKey trigger_;
+    WinTextSwap swap_;
     bool triggerReplayed_ = false;
 };

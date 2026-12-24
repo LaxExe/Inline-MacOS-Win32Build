@@ -58,7 +58,21 @@ bool WinInjector::executeImmediate(const InjectionOp& op) {
     // With one of these held, our backspaces would become commands such as "delete previous word".
     if (isDown(VK_CONTROL) || isDown(VK_MENU) || isDown(VK_LWIN) || isDown(VK_RWIN)) return false;
 
-    std::vector<INPUT> batch = buildInputBatch(op, {isDown(VK_LSHIFT), isDown(VK_RSHIFT)}, trigger_);
+    const bool replay = op.endsWithTriggerKey && trigger_.vk != 0 && !op.text.empty();
+    std::vector<INPUT> batch;
+    auto swapped = WinTextSwap::Result::NotPossible;
+    if (!op.before.empty() && op.type != InjectionOp::TYPE_TEXT) {
+        std::wstring text = op.type == InjectionOp::BACKSPACE_N ? L"" : op.text;
+        if (replay) text.pop_back(); // the real key follows on its own
+        swapped = swap_.replace(op.before, op.count, text);
+    }
+    if (swapped == WinTextSwap::Result::Done) {
+        if (replay) batch.push_back(keyInput(trigger_.vk, trigger_.scan, trigger_.extended ? KEYEVENTF_EXTENDEDKEY : 0));
+    } else {
+        InjectionOp keys = op;
+        if (swapped == WinTextSwap::Result::SelectedForTyping) keys.count = 1; // one Backspace clears the selection
+        batch = buildInputBatch(keys, {isDown(VK_LSHIFT), isDown(VK_RSHIFT)}, trigger_);
+    }
     if (batch.empty()) return true;
 
     const UINT total = static_cast<UINT>(batch.size());

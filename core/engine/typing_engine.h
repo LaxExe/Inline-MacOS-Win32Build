@@ -159,6 +159,7 @@ private:
     CurrentWordBuffer currentWord_;
     ContextWindow contextWindow_;
     std::wstring history_;
+    std::wstring tailForEdit(int count) const; // InjectionOp::before for an edit that deletes count characters
     bool historyStartsClean_ = true;     // history_[0] is the start of a word, not the middle of one
     bool historyStartsSentence_ = true;
     std::deque<RecentCorrection> recent_;

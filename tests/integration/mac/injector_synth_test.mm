@@ -14,9 +14,10 @@ TEST(InjectorIntegration, PacingAndOpExecution) {
 
 namespace {
 // One line per event: "<" is a deletion, "+text" a typed chunk, "^<" and "^+" their releases, "r" marks a repeat.
-std::vector<std::string> eventsFor(int backspaces, const std::wstring& text) {
+std::vector<std::string> eventsFor(int backspaces, const std::wstring& text, bool releaseLast = false) {
     std::vector<std::string> out;
     MacInjector injector;
+    injector.setReleaseLastForTest(releaseLast);
     injector.setEventSinkForTest([&](CGEventRef e) {
         EXPECT_EQ(CGEventGetIntegerValueField(e, kCGEventSourceUserData), kOurAppMagicTagValue);
         EXPECT_EQ(CGEventGetFlags(e) & (kCGEventFlagMaskCommand | kCGEventFlagMaskAlternate | kCGEventFlagMaskShift), 0u);
@@ -40,11 +41,21 @@ std::vector<std::string> eventsFor(int backspaces, const std::wstring& text) {
 using Events = std::vector<std::string>;
 }
 
-TEST(InjectorIntegration, TheFixedWordIsCompleteBeforeAnyKeyIsReleased) {
+TEST(InjectorIntegration, KeysArePairedInOrdinaryApps) {
     EXPECT_EQ(eventsFor(2, L"he "), (Events{"<", "^<", "<", "^<", "+he ", "^+"}));
-    EXPECT_EQ(eventsFor(1, L"x"), (Events{"<", "^<", "+x", "^+"}));
     EXPECT_EQ(eventsFor(3, L""), (Events{"<", "^<", "<", "^<", "<", "^<"}));
     EXPECT_EQ(eventsFor(0, L"abc"), (Events{"+abc", "^+"}));
+}
+TEST(InjectorIntegration, InBrowsersTheWordIsCompleteBeforeAnyKeyIsReleased) {
+    EXPECT_EQ(eventsFor(2, L"he ", true), (Events{"<", "<", "+he ", "^<", "^+"})); // and none is marked as a repeat
+    EXPECT_EQ(eventsFor(3, L"", true), (Events{"<", "<", "<", "^<"}));
+}
+TEST(InjectorIntegration, DirectReplacementNeedsTheExactTextBeforeTheCaret) {
+    EXPECT_TRUE(endsWithExpected(L"I saw teh", L"teh"));
+    EXPECT_TRUE(endsWithExpected(L"I don\u2019t", L"don't")); // the app curled the quote
+    EXPECT_FALSE(endsWithExpected(L"I saw te", L"teh"));       // the last key has not arrived yet
+    EXPECT_FALSE(endsWithExpected(L"eh", L"teh"));
+    EXPECT_FALSE(endsWithExpected(L"anything", L""));
 }
 TEST(InjectorIntegration, LongTextKeepsEveryCharacterEvenAnEmojiOnTheSeam) {
     for (int lead = 12; lead <= 18; ++lead) {

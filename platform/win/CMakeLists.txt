@@ -9,6 +9,7 @@ add_library(win_platform_lib STATIC
     hook/win_keyboard_hook.cpp
     hotkey/win_hotkeys.cpp
     inject/win_injector.cpp
+    inject/win_text_swap.cpp
     monitor/win_input_monitor.cpp
     predict/win_predictor_client.cpp
     system/win_system.cpp

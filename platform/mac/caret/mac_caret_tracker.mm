@@ -1,4 +1,5 @@
 #include "platform/mac/caret/mac_caret_tracker.h"
+#include <atomic>
 #include "platform/mac/caret/secure_field_classifier.h"
 #include "platform/mac/ghost/ghost_overlay.h"
 #import <Cocoa/Cocoa.h>
@@ -13,15 +14,16 @@ MacCaretTracker::MacCaretTracker() = default;
 
 void MacCaretTracker::enableChromiumAccessibilityIfNeeded(int pid) {
     if (pid <= 0) return;
-    static int sLastEnabledPid = 0;
-    if (sLastEnabledPid == pid) return;
-    sLastEnabledPid = pid;
+    static std::atomic<int> sLastEnabledPid{0};
+    if (sLastEnabledPid.load(std::memory_order_relaxed) == pid) return;
 
     AXUIElementRef appElem = AXUIElementCreateApplication(pid);
     if (!appElem) return;
     AXUIElementSetMessagingTimeout(appElem, 0.15f);
-    AXUIElementSetAttributeValue(appElem, CFSTR("AXEnhancedUserInterface"), kCFBooleanTrue);
-    AXUIElementSetAttributeValue(appElem, CFSTR("AXManualAccessibility"), kCFBooleanTrue);
+    const AXError enhanced = AXUIElementSetAttributeValue(appElem, CFSTR("AXEnhancedUserInterface"), kCFBooleanTrue);
+    const AXError manual = AXUIElementSetAttributeValue(appElem, CFSTR("AXManualAccessibility"), kCFBooleanTrue);
+    // An app that is still starting does not answer. Ask again next time, or it would stay unreadable until it is restarted.
+    if (enhanced != kAXErrorCannotComplete && manual != kAXErrorCannotComplete) sLastEnabledPid.store(pid, std::memory_order_relaxed);
     CFRelease(appElem);
 }
 

@@ -22,6 +22,7 @@ enum Field { kTextField = 0, kTextView = 1, kSecretBox = 2 };
 @property NSWindow* window;
 @property NSArray<NSView*>* boxes;
 // How long, and across how many screen updates, a fix in the text view was visibly unfinished.
+@property (copy) NSString* heard;
 @property BOOL fixing;
 @property NSUInteger lastLength, fixes, halfUpdates;
 @property CFTimeInterval fixStart, totalTime, worstTime;
@@ -35,6 +36,7 @@ enum Field { kTextField = 0, kTextView = 1, kSecretBox = 2 };
                                                   defer:NO];
     NSTextField* field = [[NSTextField alloc] initWithFrame:NSMakeRect(10, 370, 680, 26)];
     NSTextView* view = [[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, 660, 260)];
+    view.allowsUndo = YES;
     view.automaticSpellingCorrectionEnabled = NO;
     view.automaticTextReplacementEnabled = NO;
     view.automaticQuoteSubstitutionEnabled = NO;
@@ -61,6 +63,7 @@ enum Field { kTextField = 0, kTextView = 1, kSecretBox = 2 };
 }
 - (void)textChanged:(NSNotification*)note {
     NSString* s = ((NSTextView*)note.object).string;
+    self.heard = [s copy];
     const CFTimeInterval now = NSProcessInfo.processInfo.systemUptime;
     if (!self.fixing && s.length < self.lastLength) {
         self.fixing = YES;
@@ -93,6 +96,11 @@ enum Field { kTextField = 0, kTextView = 1, kSecretBox = 2 };
     } else if ([parts[0] isEqualToString:@"get"]) {
         reply = isView ? ((NSTextView*)box).string : ((NSTextField*)box).stringValue;
         reply = [reply stringByReplacingOccurrencesOfString:@"\n" withString:@"\\n"];
+    } else if ([parts[0] isEqualToString:@"heard"]) { // what the app was last told its text is
+        reply = self.heard ?: @"";
+    } else if ([parts[0] isEqualToString:@"undo"]) {
+        [((NSTextView*)box).undoManager undo];
+        reply = ((NSTextView*)box).string;
     } else if ([parts[0] isEqualToString:@"flicker"]) {
         reply = [NSString stringWithFormat:@"fix:%lu half:%lu avg:%.0f max:%.0f;", self.fixes, self.halfUpdates,
                  1e6 * self.totalTime / MAX(self.fixes, 1u), 1e6 * self.worstTime];
@@ -270,6 +278,28 @@ TEST_F(Live, BackspaceUndoes) {
     EXPECT_EQ(textOf(kTextView), "I saw the ");
     type("\b");
     EXPECT_EQ(textOf(kTextView), "I saw teh");
+}
+TEST_F(Live, TheAppIsToldAboutAFixAndCanUndoIt) {
+    focus(kTextView);
+    type("I saw teh ");
+    EXPECT_EQ(textOf(kTextView), "I saw the ");
+    EXPECT_EQ(ask("heard|1"), "I saw the ") << "a form would submit the misspelt text";
+    EXPECT_NE(ask("undo|1"), "I saw the ");
+}
+TEST_F(Live, FixesInsideAParagraphLeaveTheRestAlone) {
+    ask("set|1|first  last");
+    focus(kTextView);
+    ask("caret|1|6");
+    rt->engine().notifyCaretJump(CaretJump::Click);
+    usleep(200000);
+    type("recieve ");
+    EXPECT_EQ(textOf(kTextView), "first receive  last");
+}
+TEST_F(Live, TypingFasterThanTheAppCanFollowIsStillRight) {
+    focus(kTextView);
+    delayMs = 0;
+    type("I saw teh cat and recieved it becuase thier dog definately ran. ");
+    EXPECT_EQ(textOf(kTextView), "I saw the cat and received it because their dog definitely ran. ");
 }
 TEST_F(Live, EnterNeverCorrects) {
     focus(kTextView);

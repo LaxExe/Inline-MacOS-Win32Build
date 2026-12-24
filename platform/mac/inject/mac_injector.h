@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/interfaces/IInjector.h"
+#include "platform/mac/inject/mac_text_swap.h"
 #include <deque>
 #include <functional>
 #include <mutex>
@@ -22,17 +23,22 @@ public:
     void setValidToken(InjectionOp::Source source, int token) override;
     void clearQueue() override;
 
-    // One edit, ordered so that as little as possible stands between the first deletion and the finished word.
+    // One edit as key presses. An app redraws whenever it catches up with its events, so each event between the first
+    // deletion and the finished word is a chance to see the word half fixed. releaseLast moves the key releases after
+    // that point. Never mark the presses as repeats: macOS merges those and too little is deleted.
     // False if nothing could be sent.
-    bool postEdit(int backspaces, const std::wstring& text);
+    bool postEdit(int backspaces, const std::wstring& text, bool releaseLast);
 
     // Tests only: receives every event instead of the front app.
     void setEventSinkForTest(std::function<void(CGEventRef)> sink) { sink_ = std::move(sink); }
+    void setReleaseLastForTest(bool on) { releaseLastForTest_ = on; }
 
 private:
     void post(CGEventRef e);
     void postText(const std::wstring& text);
     std::function<void(CGEventRef)> sink_;
+    bool releaseLastForTest_ = false;
+    MacTextSwap swap_;
 
     std::atomic<bool> running_{false};
     std::thread injectorThread_;

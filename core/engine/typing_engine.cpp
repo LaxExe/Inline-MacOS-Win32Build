@@ -418,6 +418,13 @@ void TypingEngine::handleCharacter(wchar_t ch) {
     }
 }
 
+std::wstring TypingEngine::tailForEdit(int count) const {
+    // One character more than the edit deletes: it proves the caret is where we think it is.
+    const size_t want = static_cast<size_t>(count) + 1;
+    if (count <= 0 || history_.size() < want - 1) return {};
+    return history_.substr(history_.size() - std::min(want, history_.size()));
+}
+
 bool TypingEngine::handleBackspace(bool canSwallow) {
     dismissGhost();
 
@@ -429,6 +436,7 @@ bool TypingEngine::handleBackspace(bool canSwallow) {
             InjectionOp op;
             op.type = InjectionOp::BACKSPACE_N;
             op.count = backspaces;
+            if (canSwallow) op.before = tailForEdit(op.count);
             op.generation_token = token_;
             op.source = InjectionOp::UNDO_CORRECTION;
             if (!ports_.injector->executeImmediate(op)) {
@@ -457,6 +465,7 @@ bool TypingEngine::handleBackspace(bool canSwallow) {
         op.type = InjectionOp::REPLACE_TEXT;
         op.count = static_cast<int>(undo.correctedText.size() - p) + (canSwallow ? 1 : 0);
         op.text = undo.revertedText.substr(p);
+        if (canSwallow) op.before = tailForEdit(op.count);
         op.generation_token = token_;
         op.source = InjectionOp::UNDO_CORRECTION;
         if (!ports_.injector->executeImmediate(op)) {
@@ -598,6 +607,7 @@ bool TypingEngine::handleWordBoundary(wchar_t delimiter, bool canSwallow) {
             op.count = static_cast<int>(word.size() - p) + (canSwallow ? 0 : 1);
             op.text = correction.corrected.substr(p) + delimiter;
             op.endsWithTriggerKey = canSwallow;
+            if (canSwallow) op.before = tailForEdit(op.count);
             op.generation_token = token_;
             op.source = InjectionOp::TIER1;
             applied = ports_.injector->executeImmediate(op);

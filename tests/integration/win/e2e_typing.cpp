@@ -364,6 +364,28 @@ TEST_F(E2E, BackspaceUndoes) {
     type(L" ok");
     EXPECT_EQ(textOf(kRich), L"I saw teh ok");
 }
+TEST_F(E2E, AnAppsOwnUndoStillWorksAfterAFix) {
+    for (int field : {kEdit, kRich, kMultiline}) {
+        focus(field);
+        type(L"I saw teh ");
+        ASSERT_EQ(textOf(field), L"I saw the ");
+        SendMessageW(box(field), EM_UNDO, 0, 0);
+        const std::wstring undone = textOf(field);
+        EXPECT_NE(undone, L"I saw the ") << "field " << field;
+        EXPECT_EQ(std::wstring(L"I saw the I saw teh ").find(undone.substr(0, 5)), 0u) << wideToUtf8(undone);
+    }
+}
+TEST_F(E2E, FixesInsideAParagraphLeaveTheRestAlone) {
+    for (int field : {kEdit, kRich, kMultiline}) {
+        focus(field);
+        SendMessageW(box(field), WM_SETTEXT, 0, reinterpret_cast<LPARAM>(L"first  last"));
+        SendMessageW(box(field), EM_SETSEL, 6, 6);
+        if (rt) rt->engine().notifyCaretJump(CaretJump::Click);
+        waitSafe();
+        type(L"recieve ");
+        EXPECT_EQ(textOf(field), L"first receive  last") << "field " << field;
+    }
+}
 TEST_F(E2E, EnterNeverCorrects) {
     focus(kMultiline);
     type(L"I saw teh\nand teh ");
